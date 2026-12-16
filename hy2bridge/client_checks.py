@@ -160,7 +160,7 @@ class ClientChecks:
                 settings = {'direct_targets': [expected]}
             except (OSError, ValueError, KeyError, TypeError):
                 raise CheckError('Прямая клиентская проверка этой ноды не настроена') from None
-        settings.update(xray_binary=xray_probe_binary(self.settings),
+        settings.update(xray_binary=xray_probe_binary(self.settings,target),
                         hysteria_binary=self.settings.get('hysteria_binary', '/var/lib/marzban/provision/hysteria-fleet'))
         if not isinstance(target.get('config'), dict) or not isinstance(target['config'].get('_hostname'), str) or not target['config']['_hostname']:
             raise CheckError('Настройки клиентской проверки повреждены')

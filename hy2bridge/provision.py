@@ -116,12 +116,15 @@ class Provisioner:
     def fingerprint(key):return 'SHA256:'+base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip('=')
 
     def options(self):
+        from .transport_profiles import PROFILES, available
+        enabled=available(self.settings) and bool(self.verify)
         automatic_tls=all(Path(self.settings.get(key,'/nonexistent')).is_file()
                           for key in ['certificate_file','certificate_key_file'])
         return {'enabled':bool(self.settings.get('allow_public_hosts') or self.settings.get('allowed_hosts')),
                 'automatic_tls':automatic_tls,
                 'protocols':{'vless':bool(self.settings.get('vless_template')),
                              'hysteria2':Path(self.settings.get('hy2_bundle','/nonexistent')).is_file()},
+                'transport_profiles':dict.fromkeys(PROFILES,enabled),
                 'payload_check':bool(self.verify)}
 
     def scan(self,host,port):
@@ -183,6 +186,7 @@ class Provisioner:
                 code=failure.get('code') if isinstance(failure,dict) else None
             except (ValueError,TypeError):code=None
             messages={'image_unavailable':'Docker не нашёл проверенный образ после загрузки. Требуется проверка сборки на панели',
+                      'transport_image_required':'Установочный образ не поддерживает выбранные профили XHTTP и MASQUE',
                       'port_conflict':'Порт ноды уже занят другой службой. Выберите свободный порт и повторите проверку',
                       'management_identity_not_ready':'Контейнер не подготовил TLS-сертификат управления Xray за 30 секунд. Журнал сохранён в install-error.log на сервере',
                       'container_start_failed':'Контейнер ноды не запустился. Подробности сохранены в install-error.log на сервере'}
@@ -203,6 +207,17 @@ class Provisioner:
 
     def validate(self,d):
         self.target(d['host'],d['ssh_port'])
+        if d.get('transport_profiles'):
+            from .transport_profiles import Profiles, available
+            if d.get('move_node') or d['protocol']!='vless':
+                raise ProvisionError('Профили требуют новой ноды Xray')
+            if not available(self.settings) or not self.verify:
+                raise ProvisionError('Сборка транспортов или обязательная клиентская проверка не настроена')
+            try:
+                Profiles.make('preflight',d,self.settings)
+            except ValueError as exc:
+                raise ProvisionError(str(exc)) from None
+            self.required_ports(d)
         if not d['name'].strip():raise ProvisionError('Укажите название ноды')
         if d['protocol'] not in ('hysteria2','vless'):raise ProvisionError('Неизвестный протокол')
         if type(d['vpn_port'])!=int or not 1<=d['vpn_port']<=65535:raise ProvisionError('Некорректный VPN-порт')
@@ -270,6 +285,12 @@ class Provisioner:
                          'Размещение':result['home']+'/.local/share/fleet-nodes/'+job,
                          'Откат':'Удаляются новые контейнеры и регистрация. Данные и пакеты ОС сохраняются'},
               'expires_at':time.time()+600}
+        if d.get('transport_profiles'):
+            from .transport_profiles import PROFILES
+            plan['summary']['Протокол']=', '.join(PROFILES[k] for k in d['transport_profiles'])
+            plan['summary']['Порт']=', '.join(f'{port}/{net}' for port,net in ports[:-2])
+            if any(k.startswith('masque-') for k in d['transport_profiles']):
+                plan['summary']['Изоляция клиентов']='В одном пуле MASQUE клиенты могут передавать пакеты друг другу. Используйте его только для доверенных устройств.'
         if cleanup:plan['summary']['Предыдущая попытка']='Остатки установки '+d['cleanup_job']+' будут удалены перед повтором'
         with self.lock:
             for key in list(self.plans):
@@ -286,8 +307,15 @@ class Provisioner:
 
     def required_ports(self,data):
         ports=[(data['vpn_port'],'udp' if data['protocol']=='hysteria2' else 'tcp')]
+        if data.get('transport_profiles'):
+            from .transport_profiles import Profiles
+            profile=Profiles.make('preflight',data,self.settings)
+            ports=[(port,net) for port,_,net in profile.publish()]
         if data['protocol']=='vless':
             ports += [(self.settings['vless_template']['service_port'],'tcp'),(self.settings['vless_template']['api_port'],'tcp')]
+        if data.get('transport_profiles') and (len(ports)!=len(set(ports)) or
+                set(port for port,_ in ports[:-2]) & {data['ssh_port'],ports[-1][0],ports[-2][0]}):
+            raise ProvisionError('Порты транспорта пересекаются с SSH или портами управления')
         return ports
 
     def job(self,job):
@@ -339,6 +367,9 @@ class Provisioner:
             self.plans.pop(job)
             self.running.add(target)
         context={key:record['data'].get(key) for key in ['host','address','ssh_port','username','fingerprint','name','protocol','domain','vpn_port','move_node']}
+        if record['data'].get('transport_profiles'):
+            context.update(transport_profiles=record['data']['transport_profiles'],
+                           masque_port=record['data'].get('masque_port',8443))
         try:
             self.update(job,'running','Проверка доступа перед установкой',context)
             threading.Thread(target=self.worker,args=(record,),daemon=True).start()
@@ -412,10 +443,15 @@ class Provisioner:
                     time.sleep(1)
                 else:raise ProvisionError('Нода не подтвердила готовность или не передала полные свежие метрики')
                 if self.verify:
-                    self.update(job,'running','Проверка настоящего VPN-трафика с сервера панели')
+                    self.update(job,'running','Проверка трафика каждого выбранного профиля' if d.get('transport_profiles')
+                                else 'Проверка настоящего VPN-трафика с сервера панели')
                     self.verify(job,d)
+                # Do not publish new transport links until their recovery snapshot is durable.
+                if d.get('transport_profiles') and getattr(self,'capture',None):
+                    self.capture(job,d,cfg,registration)
                 if self.activate:self.activate(job,d)
-                if getattr(self,'capture',None):self.capture(job,d,cfg,registration)
+                if not d.get('transport_profiles') and getattr(self,'capture',None):
+                    self.capture(job,d,cfg,registration)
                 self.update(job,'succeeded','Нода подключена; метрики и VPN-трафик проверены' if self.verify else 'Нода подключена; свежие метрики ресурсов получены и проверены')
         except Exception as exc:
             logging.getLogger('fleet').error('Provision job %s failed (%s): %s',job,type(exc).__name__,str(exc) if isinstance(exc,ProvisionError) else 'details withheld')
@@ -470,11 +506,22 @@ class Provisioner:
                         'RIME_NODE_RECOVERY_FILE':'/state/recovery-config.json'}
             cfg['export_identity']=True
             cfg['mounts']=[('cert.pem',t['certificate_path']),('key.pem',t['key_path'])]
-            if t.get('runtime_dir'):
+            if d.get('transport_profiles'):
+                from .transport_profiles import Profiles, compact
+                profile=Profiles.make(d.get('_transport_identity',job),d,self.settings)
+                cfg['transport_runtime']=True
+                cfg['publish']=profile.publish()+cfg['publish'][1:]
+                cfg['env']['INBOUNDS']=','.join(profile.tags)
+                cfg['env']['RIME_TRANSPORTS']='1'
+                cfg['env']['XRAY_EXECUTABLE_PATH']='/opt/rime-transports/xray'
+                cfg['mounts']=[]
+                if profile.xhttp:
+                    files['caddy.json']=compact(profile.caddy(d['domain']))
+            elif t.get('runtime_dir'):
                 for name in ['rest_service.py','node_autonomy.py']:
                     files[name]=Path(t['runtime_dir'],name).read_text()
                     cfg['mounts'].append((name,'/code/'+name))
-            if d.get('_custom_tls') and t.get('runtime_dir'):
+            if not d.get('transport_profiles') and d.get('_custom_tls') and t.get('runtime_dir'):
                 cfg['env'].update(RIME_NODE_CERTIFICATE='/state/cert.pem',RIME_NODE_CERTIFICATE_KEY='/state/key.pem')
             if self.settings.get('control_source'):
                 cfg['control_source']=self.settings['control_source']
@@ -488,6 +535,13 @@ class Provisioner:
              'disk_path':'/observer','interval':5,
              'management_policy_dir':'/control-policy',
              'allow_loopback_http':bool(self.settings.get('lab_network'))}
+        if d.get('transport_profiles'):
+            from .transport_profiles import Profiles, XRAY_VERSION, BACKEND_PORT, MASQUE_PORT
+            profile=Profiles.make(job,d,self.settings)
+            cfg['vpn_listeners']=[[inside,net] for _,inside,net in profile.publish()]
+            cfg['vpn_port']=BACKEND_PORT if profile.xhttp else MASQUE_PORT
+            if profile.xhttp:cfg['vpn_listeners'].append([BACKEND_PORT,'tcp'])
+            cfg['core_version']=XRAY_VERSION
         files={name:Path(__file__).with_name(name).read_text() for name in ('observer.py','connections.py','meter.py','spool.py')}
         if self.settings.get('panel_ca_file'):
             files['panel-ca.pem']=Path(self.settings['panel_ca_file']).read_text();cfg['ca_file']='/observer/panel-ca.pem'

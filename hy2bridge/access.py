@@ -96,6 +96,12 @@ class Access:
                         if not email.split('.',1)[0].isdigit():return True
                         return self.allows(int(email.split('.',1)[0]),node,db)
                     settings['clients']=[c for c in settings['clients'] if allowed(c)]
+            if node.startswith('xray:') and node[5:].isdigit():
+                from .transport_profiles import load
+                spec=load(db,node=node)
+                if spec:
+                    source=next((i for i in copy['inbounds'] if i.get('tag')==spec.source),None)
+                    copy['inbounds']=spec.inbound_config(source) if source else []
         return copy
 
 

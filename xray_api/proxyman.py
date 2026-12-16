@@ -4,7 +4,7 @@ from .base import XRayBase
 from .exceptions import RelatedError
 from .proto.app.proxyman.command import command_pb2, command_pb2_grpc
 from .proto.common.protocol import user_pb2
-from .types.account import Account
+from .types.account import Account, MasqueAccountPb2
 from .types.message import Message, TypedMessage
 from .proto.proxy.vless.account_pb2 import Account as VLESSAccountPb2
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
@@ -36,6 +36,10 @@ class Proxyman(XRayBase):
             raise ConnectionError('Live user inspection failed') from None
         result=[]
         for user in response.users:
+            if user.account.type == MasqueAccountPb2.DESCRIPTOR.full_name:
+                value=MasqueAccountPb2.FromString(user.account.value)
+                result.append({'email':user.email,'level':user.level,'pass':value.password})
+                continue
             if user.account.type!=VLESSAccountPb2.DESCRIPTOR.full_name:
                 raise NotImplementedError('Live account type is unsupported')
             value=VLESSAccountPb2.FromString(user.account.value)

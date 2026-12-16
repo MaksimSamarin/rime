@@ -243,6 +243,11 @@ def install(app,store,operations,access):
             'details':result['metrics'].get('connection_details')}
 
     def save_node_metadata(db,node,data,found):
+        if found.get('transport_profiles'):
+            from .transport_profiles import load
+            spec=load(db,node=node)
+            if not spec or data.host_ids is not None or data.vpn_port not in (None,spec.vpn_port):
+                raise HTTPException(409,'Адреса и порты профилей связаны с установленными службами ноды')
         db.execute('INSERT OR REPLACE INTO fleet_node_labels VALUES(?,?)',(node,data.name))
         if data.host_ids is not None:
             valid={r['id'] for r in db.execute('SELECT id FROM hosts')}

@@ -5,12 +5,12 @@
 <h1 align="center">Rime</h1>
 
 <p align="center">
-  <b>One console for a VLESS and Hysteria2 VPN fleet.</b><br>
+  <b>One console for a VLESS, Hysteria2 and MASQUE VPN fleet.</b><br>
   Users, subscriptions, traffic, server health, incidents, deployment and signed updates in one place.
 </p>
 
 <p align="center">
-  <img alt="Version 0.9.5" src="https://img.shields.io/badge/version-0.9.5-7dd3fc?style=flat-square">
+  <img alt="Version 0.10.0" src="https://img.shields.io/badge/version-0.10.0-7dd3fc?style=flat-square">
   <img alt="License AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-0369a1?style=flat-square">
   <img alt="Xray 26.6.1" src="https://img.shields.io/badge/Xray-26.6.1-111923?style=flat-square">
   <img alt="Hysteria2" src="https://img.shields.io/badge/Hysteria2-supported-111923?style=flat-square">
@@ -33,8 +33,8 @@ Rime grew out of [Marzban 0.8.4](https://github.com/Gozargah/Marzban) into a ful
 for people who run several VPN servers. It keeps everything Marzban users rely on (the API,
 subscription URLs, user UUIDs, `/var/lib/marzban`) and adds the parts a growing fleet needs.
 
-- **Two protocols, one inventory.** VLESS on Xray and Hysteria2 nodes live side by side with
-  shared users, limits and reports.
+- **Shared subscriptions.** VLESS and Hysteria2 share users and limits. New nodes can
+  publish several [XHTTP and MASQUE profiles](docs/TRANSPORT_PROFILES.md) with a payload check for each variant.
 - **Nothing breaks for clients.** Subscription URLs and user keys stay valid across updates, node
   moves and entry-server changes.
 - **See problems before users do.** Live CPU, RAM and disk data, VPN availability from client-side
@@ -153,7 +153,7 @@ cloned directory and use them instead of `--build` in step 3:
 ```sh
 sha256sum -c SHA256SUMS
 docker load -i rime-linux-amd64.tar.gz
-docker tag rime:0.9.5 rime:current
+docker tag rime:0.10.0 rime:current
 docker compose up -d
 ```
 
@@ -188,7 +188,7 @@ Follow [docs/OPERATIONS.md](docs/OPERATIONS.md) before switching live traffic.
 | [Resource observers](docs/RESOURCE_OBSERVERS.md) and [traffic semantics](docs/TRAFFIC_AND_CONNECTIONS.md) | What each metric means and where it comes from |
 | [Testing](docs/TESTING.md) | Closed acceptance checks used for releases |
 | [CLI](cli/README.md) and [contributing](CONTRIBUTING.md) | Command-line tools and how to send changes |
-| [Release notes 0.9.5](docs/RELEASE-0.9.5.md), [0.9.4](docs/RELEASE-0.9.4.md), [0.9.3](docs/RELEASE-0.9.3.md), [0.9.2](docs/RELEASE-0.9.2.md), [0.9.1](docs/RELEASE-0.9.1.md) and [0.9.0](docs/RELEASE-0.9.0.md) | What changed in recent versions |
+| [Release notes 0.10.0](docs/RELEASE-0.10.0.md), [0.9.5](docs/RELEASE-0.9.5.md), [0.9.4](docs/RELEASE-0.9.4.md), [0.9.3](docs/RELEASE-0.9.3.md), [0.9.2](docs/RELEASE-0.9.2.md), [0.9.1](docs/RELEASE-0.9.1.md) and [0.9.0](docs/RELEASE-0.9.0.md) | What changed in recent versions |
 
 ## Limits
 

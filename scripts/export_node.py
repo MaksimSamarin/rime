@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT))
 from update_runtime.artifacts import archive_identity
 from update_runtime.releases import REPOSITORY, version_key
 from vendor_xray import VERSION, BINARY_SHA256
+from vendor_transports import RELEASES
 
 
 def command(arguments):
@@ -43,6 +44,7 @@ def main():
     labels = info.get('Config', {}).get('Labels') or {}
     expected = {'org.opencontainers.image.source':'https://github.com/'+REPOSITORY,
                 'org.rime.runtime.kind':'node','org.rime.xray.version':VERSION,
+                'org.rime.transports.version':RELEASES['xray'][1],
                 'org.rime.management.auth':'controller-mtls-v1'}
     if any(labels.get(key) != value for key,value in expected.items()):
         raise SystemExit('The image must be the qualified Rime native runtime.')
@@ -78,6 +80,13 @@ print(json.dumps({'version':subprocess.check_output([str(binary),'version'],text
     runtime = json.loads(command(['docker','run','--rm','--network','none','--read-only',
         '--cap-drop','ALL','--security-opt','no-new-privileges','--entrypoint','python',
         info['Id'],'-c',verification]))
+    checks={key:values[-1] for key,values in RELEASES.items()}
+    command(['docker','run','--rm','--network','none','--read-only','--cap-drop','ALL',
+             '--security-opt','no-new-privileges','--entrypoint','python',info['Id'],'-c',
+             'import hashlib, pathlib; d=pathlib.Path("/opt/rime-transports"); '
+             'assert pathlib.Path("/opt/rime-node-build/transport_entry.py").is_file(); '
+             'assert all(hashlib.sha256((d/k).read_bytes()).hexdigest()==v and '
+             '(d/("LICENSE."+k)).stat().st_size for k,v in '+repr(checks)+'.items())'])
     if runtime['sha256'] != BINARY_SHA256 or not runtime['version'].startswith('Xray '+VERSION+' '):
         raise SystemExit('The native image contains a different Xray runtime.')
     output = args.output.resolve()
@@ -116,6 +125,8 @@ print(json.dumps({'version':subprocess.check_output([str(binary),'version'],text
         manifest = {'schema':1,'repository':REPOSITORY,'version':version,
                     'revision':labels.get('org.opencontainers.image.revision'),
                     'xray_version':VERSION,'xray_binary_sha256':BINARY_SHA256,
+                    'transport_xray_version':RELEASES['xray'][1],
+                    'transport_caddy_version':RELEASES['caddy'][1],
                     'management_auth':'controller-mtls-v1',
                     'management_sources':1,
                     'api_direct':1,

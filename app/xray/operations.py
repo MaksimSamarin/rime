@@ -15,7 +15,7 @@ from app.xray.node import XRayNode, ReSTXRayNode, RPyCXRayNode, _node_control_op
 from xray_api import XRay as XRayAPI
 from xray_api.types.account import Account, XTLSFlows
 from hy2bridge.access import allows, filter_config
-from hy2bridge.native_users import supports_inbound
+from hy2bridge.native_users import targets
 
 if TYPE_CHECKING:
     from app.db import User as DBUser
@@ -104,8 +104,9 @@ def add_user(dbuser: "DBUser"):
             if allows(dbuser.id, 'xray:local'):
                 _add_user_to_inbound(xray.api, inbound_tag, account)
             for node_id, node in list(xray.nodes.items()):
-                if node.connected and node.started and supports_inbound(node, inbound_tag) and allows(dbuser.id, 'xray:'+str(node_id)):
-                    _add_user_to_inbound(node.api, inbound_tag, account)
+                if node.connected and node.started and allows(dbuser.id, 'xray:'+str(node_id)):
+                    for tag, value in targets(node, inbound_tag, account):
+                        _add_user_to_inbound(node.api,tag,value)
 
 
 def remove_user(dbuser: "DBUser"):
@@ -114,8 +115,9 @@ def remove_user(dbuser: "DBUser"):
     for inbound_tag in xray.config.inbounds_by_tag:
         _remove_user_from_inbound(xray.api, inbound_tag, email)
         for node in list(xray.nodes.values()):
-            if node.connected and node.started and supports_inbound(node, inbound_tag):
-                _remove_user_from_inbound(node.api, inbound_tag, email)
+            if node.connected and node.started:
+                for tag, _ in targets(node, inbound_tag):
+                    _remove_user_from_inbound(node.api,tag,email)
 
 
 def update_user(dbuser: "DBUser"):
@@ -153,11 +155,13 @@ def update_user(dbuser: "DBUser"):
             else:
                 _remove_user_from_inbound(xray.api, inbound_tag, email)
             for node_id, node in list(xray.nodes.items()):
-                if node.connected and node.started and supports_inbound(node, inbound_tag):
-                    if allows(dbuser.id, 'xray:'+str(node_id)):
-                        _alter_inbound_user(node.api, inbound_tag, account)
-                    else:
-                        _remove_user_from_inbound(node.api, inbound_tag, email)
+                if node.connected and node.started:
+                    allowed=allows(dbuser.id, 'xray:'+str(node_id))
+                    for tag,value in targets(node,inbound_tag,account if allowed else None):
+                        if allowed:
+                            _alter_inbound_user(node.api,tag,value)
+                        else:
+                            _remove_user_from_inbound(node.api,tag,email)
 
     for inbound_tag in xray.config.inbounds_by_tag:
         if inbound_tag in active_inbounds:
@@ -165,8 +169,9 @@ def update_user(dbuser: "DBUser"):
         # remove disabled inbounds
         _remove_user_from_inbound(xray.api, inbound_tag, email)
         for node in list(xray.nodes.values()):
-            if node.connected and node.started and supports_inbound(node, inbound_tag):
-                _remove_user_from_inbound(node.api, inbound_tag, email)
+            if node.connected and node.started:
+                for tag, _ in targets(node, inbound_tag):
+                    _remove_user_from_inbound(node.api,tag,email)
 
 
 def remove_node(node_id: int, stop=True):
@@ -209,6 +214,12 @@ def add_node(dbnode: "DBNode"):
     address, service_port, api_port = _management_endpoint(dbnode)
     from hy2bridge.native_trust import client_options
     options.update(client_options(dbnode))
+    from hy2bridge.access import current
+    from hy2bridge.transport_profiles import load
+    spec=None
+    if current is not None:
+        with current.store.connection() as db:
+            spec=load(db,node='xray:'+str(dbnode.id))
     remove_node(dbnode.id, stop=False)
     xray.nodes[dbnode.id] = XRayNode(address=address,
                                      port=service_port,
@@ -218,6 +229,7 @@ def add_node(dbnode: "DBNode"):
                                      usage_coefficient=dbnode.usage_coefficient,control_address=dbnode.address,
                                      control_api_port=dbnode.api_port, **options)
 
+    xray.nodes[dbnode.id]._transport_profiles=spec
     return xray.nodes[dbnode.id]
 
 

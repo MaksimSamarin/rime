@@ -28,11 +28,16 @@ def management(node, address, port, api_port):
     return address, port, api_port
 
 
-def outbound(config, service, address):
+def outbound(config, service, address, download_service=None):
     result = deepcopy(config)
     if result.get('_kind') == 'hy2':
         result['server'] = address + ':' + str(service['public_port'])
     else:
-        endpoint = result['outbounds'][0]['settings']['vnext'][0]
+        outgoing=result['outbounds'][0]
+        settings=outgoing['settings']
+        endpoint = settings if outgoing.get('protocol')=='masque' else settings['vnext'][0]
         endpoint.update(address=address, port=service['public_port'])
+        if download_service:
+            download=outgoing['streamSettings']['xhttpSettings']['extra']['downloadSettings']
+            download.update(port=download_service['public_port'])
     return result

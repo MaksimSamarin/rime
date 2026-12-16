@@ -1,0 +1,90 @@
+/* Profile selection belongs to the normal SSH and TLS verification flow. */
+#page-deploy .deploy-form,
+#page-deploy .page-heading,
+#host-key-card,
+#plan-card,
+#job-card { max-width: 960px; }
+
+#deploy-form label, #deploy-form .form-grid > * { min-width: 0; }
+#deploy-form .error:empty { display: none; }
+#deploy-form .error:not(:empty) { margin: 12px 0 0; }
+#deploy-form .error:focus { outline: 2px solid var(--red); outline-offset: 4px; }
+#plan-details dl { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(0, 3fr); gap: 12px 24px; }
+#plan-details dd { margin: 0; overflow-wrap: anywhere; }
+#plan-details ul { padding: 16px 0 0; list-style: none; border-top: 1px solid var(--border); }
+#plan-details li { padding-block: 6px; overflow-wrap: anywhere; }
+#host-key-card, #plan-card { scroll-margin-top: 90px; }
+#deploy-form input[aria-invalid=true] { border-color: var(--red); }
+#domain-help { margin: 8px 0 0; }
+#deploy-tls > summary { width: fit-content; min-height: 44px; padding: 8px 0; color: var(--accent); cursor: pointer; }
+#deploy-tls > summary:focus-visible { outline-color: var(--accent); }
+#deploy-tls-hint { margin-bottom: 4px; }
+#transport-ports { margin-top: 18px; }
+#transport-ports .small { margin-top: -4px; }
+
+#transport-panel, #transport-choices fieldset {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+#transport-panel { margin-top: 24px; }
+#transport-panel legend { padding: 0; color: var(--text); font-weight: 600; }
+#transport-help { margin: 4px 0 14px; }
+#transport-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+#transport-choices legend { margin-bottom: 8px; font-size: 14px; color: var(--muted); }
+#transport-choices label {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  min-height: 62px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  background: var(--surface);
+  cursor: pointer;
+}
+#transport-choices label + label { margin-top: 8px; }
+#transport-choices input {
+  flex: none;
+  margin: 0;
+  min-height: 18px;
+  accent-color: var(--accent);
+  cursor: inherit;
+}
+#transport-choices input:focus:not(:focus-visible) { outline: none; }
+#transport-choices strong { display: block; line-height: 1.35; }
+#transport-choices small { display: block; color: var(--muted); line-height: 1.4; margin-top: 2px; }
+#transport-choices label:has(:checked) {
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  border-color: var(--accent);
+}
+#transport-choices label:has(:checked) strong { color: var(--accent); }
+#transport-choices label:has(:disabled) { border-style: dashed; cursor: not-allowed; color: var(--muted); }
+#transport-choices label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (hover:hover) {
+  #transport-choices label:hover:has(:enabled) { border-color: var(--accent); }
+}
+.transport-feedback { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+#transport-retry { padding-block: 6px; }
+.node-profiles { list-style: none; margin: 8px 0 20px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.node-profiles li { border: 1px solid var(--border); color: var(--accent); background: var(--surface); padding: 5px 10px; font-size: 13px; border-radius: 8px; }
+
+@media (max-width: 700px) {
+  #plan-details dl { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  #plan-details dd { margin-bottom: 12px; }
+  #transport-choices { grid-template-columns: minmax(0, 1fr); }
+  #transport-panel legend { line-height: 1.35; }
+  #transport-choices label { padding-inline: 12px; }
+  #deploy-form .form-actions { flex-wrap: wrap; }
+  #page-deploy .steps { font-size: 12px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  #page-deploy .steps li { display: grid; grid-template-rows: auto 1fr; gap: 5px; white-space: normal; overflow-wrap: anywhere; }
+  #page-deploy .form-actions button { white-space: normal; }
+  #page-deploy .form-actions { flex-wrap: wrap; }
+}
+@media (max-width: 380px) {
+  #deploy-form .form-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr); }
+  #deploy-form .form-actions > * { padding-inline: 6px; }
+  #page-deploy .steps { gap: 6px; }
+}

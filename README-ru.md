@@ -5,12 +5,12 @@
 <h1 align="center">Rime</h1>
 
 <p align="center">
-  <b>Единая панель для VPN-флота на VLESS и Hysteria2.</b><br>
+  <b>Единая панель для VPN-флота на VLESS, Hysteria2 и MASQUE.</b><br>
   Пользователи, подписки, трафик, состояние серверов, инциденты, развёртывание и подписанные обновления — в одном месте.
 </p>
 
 <p align="center">
-  <img alt="Версия 0.9.5" src="https://img.shields.io/badge/version-0.9.5-7dd3fc?style=flat-square">
+  <img alt="Версия 0.10.0" src="https://img.shields.io/badge/version-0.10.0-7dd3fc?style=flat-square">
   <img alt="Лицензия AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-0369a1?style=flat-square">
   <img alt="Xray 26.6.1" src="https://img.shields.io/badge/Xray-26.6.1-111923?style=flat-square">
   <img alt="Hysteria2" src="https://img.shields.io/badge/Hysteria2-supported-111923?style=flat-square">
@@ -33,8 +33,8 @@ Rime вырос из [Marzban 0.8.4](https://github.com/Gozargah/Marzban) в п�
 Marzban, сохранено: API, ссылки подписок, UUID пользователей, каталог `/var/lib/marzban`.
 Сверху добавлено то, что нужно растущему флоту.
 
-- **Два протокола, один список.** Ноды VLESS на Xray и Hysteria2 работают рядом: общие
-  пользователи, лимиты и отчёты.
+- **Общая подписка.** VLESS и Hysteria2 используют общий список пользователей и лимиты.
+  Для новых нод доступны [профили XHTTP и MASQUE](docs/TRANSPORT_PROFILES.md) с раздельной проверкой каждого варианта.
 - **Клиенты ничего не замечают.** Ссылки подписок и ключи пользователей не меняются при
   обновлениях, переносе нод и смене входного сервера.
 - **Проблемы видны раньше, чем их заметят пользователи.** CPU, RAM и диск в реальном времени,
@@ -152,7 +152,7 @@ ssh -L 8000:localhost:8000 user@your-server
 ```sh
 sha256sum -c SHA256SUMS
 docker load -i rime-linux-amd64.tar.gz
-docker tag rime:0.9.5 rime:current
+docker tag rime:0.10.0 rime:current
 docker compose up -d
 ```
 
@@ -189,7 +189,7 @@ sudo python3 scripts/install_updater.py
 | [Сборщики ресурсов](docs/RESOURCE_OBSERVERS.md) и [смысл метрик](docs/TRAFFIC_AND_CONNECTIONS.md) | Что означает каждая метрика и откуда она берётся |
 | [Проверки](docs/TESTING.md) | Закрытые приёмочные проверки релизов |
 | [CLI](cli/README.md) и [участие в проекте](CONTRIBUTING.md) | Командная строка и порядок отправки изменений |
-| [Что нового в 0.9.5](docs/RELEASE-0.9.5.md), [в 0.9.4](docs/RELEASE-0.9.4.md), [в 0.9.3](docs/RELEASE-0.9.3.md), [в 0.9.2](docs/RELEASE-0.9.2.md), [в 0.9.1](docs/RELEASE-0.9.1.md) и [в 0.9.0](docs/RELEASE-0.9.0.md) | Изменения последних версий |
+| [Что нового в 0.10.0](docs/RELEASE-0.10.0.md), [0.9.5](docs/RELEASE-0.9.5.md), [в 0.9.4](docs/RELEASE-0.9.4.md), [в 0.9.3](docs/RELEASE-0.9.3.md), [в 0.9.2](docs/RELEASE-0.9.2.md), [в 0.9.1](docs/RELEASE-0.9.1.md) и [в 0.9.0](docs/RELEASE-0.9.0.md) | Изменения последних версий |
 
 ## Ограничения
 

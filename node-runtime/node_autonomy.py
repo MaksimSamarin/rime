@@ -14,7 +14,7 @@ def equivalent_static(previous,incoming):
     configs=[json.loads(previous),json.loads(incoming)]
     for config in configs:
         for inbound in config.get('inbounds',[]):
-            if inbound.get('protocol')=='vless':
+            if inbound.get('protocol') in ('vless','masque'):
                 inbound.get('settings',{}).pop('clients',None)
     return configs[0]==configs[1]
 
@@ -37,7 +37,7 @@ def core_epoch(core):
 def capabilities(effective, core=None):
     config=json.loads(effective) if effective else {}
     tags=[item['tag'] for item in config.get('inbounds',[])
-          if item.get('protocol')=='vless' and isinstance(item.get('tag'),str)]
+          if item.get('protocol') in ('vless','masque') and isinstance(item.get('tag'),str)]
     return {'user_reconcile':1,'user_tags':tags,'stats_epoch':core_epoch(core)}
 
 
@@ -69,7 +69,15 @@ def prepare_config(value):
         config['inbounds']=restored+[inbound for inbound in config.get('inbounds',[]) if inbound.get('tag')=='API_INBOUND']
     for inbound in config.get('inbounds',[]):
         stream=inbound.get('streamSettings',{})
-        if inbound.get('protocol')=='vless' and listen:inbound['listen']=listen
+        if os.environ.get('RIME_TRANSPORTS')=='1' and inbound.get('protocol')=='masque':
+            stream.setdefault('tlsSettings',{})['certificates']=[
+                {'certificateFile':'/state/cert.pem','keyFile':'/state/key.pem'}]
+        if inbound.get('protocol')=='vless' and listen:
+            if os.environ.get('RIME_TRANSPORTS')=='1':
+                if stream.get('network')!='xhttp' or stream.get('security')!='none':
+                    raise ValueError('Expected the local XHTTP backend')
+                inbound['listen']='127.0.0.1'
+            else:inbound['listen']=listen
         if inbound.get('protocol')=='vless' and stream.get('security')=='tls':
             if certificate:
                 stream.setdefault('tlsSettings',{})['certificates']=[

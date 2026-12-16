@@ -326,7 +326,7 @@ class V2rayShareLink(str):
                 extra["keepAlivePeriod"] = keepAlivePeriod
             if xmux:
                 extra["xmux"] = xmux
-            payload["extra"] = json.dumps(extra)
+            payload["extra"] = json.dumps(extra,separators=(',',':'))
 
         elif net == 'kcp':
             payload['seed'] = path
@@ -363,7 +363,8 @@ class V2rayShareLink(str):
         return (
             "vless://"
             + f"{id}@{address}:{port}?"
-            + urlparse.urlencode(payload)
+            + (urlparse.urlencode(payload,quote_via=urlparse.quote)
+               if net in ("splithttp","xhttp") else urlparse.urlencode(payload))
             + f"#{(urlparse.quote(remark))}"
         )
 

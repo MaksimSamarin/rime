@@ -3,6 +3,7 @@ from enum import Enum
 from uuid import UUID
 
 from pydantic import BaseModel
+from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 
 from ..proto.common.serial.typed_message_pb2 import TypedMessage
 from ..proto.proxy.shadowsocks.config_pb2 import \
@@ -48,6 +49,25 @@ class VLESSAccount(Account):
     @property
     def message(self):
         return Message(VLESSAccountPb2(id=str(self.id), flow=self.flow.value))
+
+
+# xray.proxy.masque.Account is a single string field in Xray 26.11.9.
+# Keep it separate from the vendored (older) management service definitions.
+_masque_file = descriptor_pb2.FileDescriptorProto(
+    name='rime_masque_account.proto', package='xray.proxy.masque', syntax='proto3')
+_masque_file.message_type.add(name='Account').field.add(
+    name='password', number=1, label=1, type=9)
+MasqueAccountPb2 = message_factory.GetMessageClass(
+    descriptor_pool.DescriptorPool().AddSerializedFile(
+        _masque_file.SerializeToString()).message_types_by_name['Account'])
+
+
+class MasqueAccount(Account):
+    password: str
+
+    @property
+    def message(self):
+        return Message(MasqueAccountPb2(password=self.password))
 
 
 class TrojanAccount(Account):
