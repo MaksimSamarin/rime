@@ -182,7 +182,10 @@
     metrics($('node-metrics'),[['VPN-доступ',row.access.label,node.tunnel_access?.active?'Через '+node.tunnel_access.entry_name:node.client_access?.origin||'Прямая клиентская проба'],['Связь управления',node.metrics.control_healthy===true?'На связи':node.metrics.control_healthy===false?'Нет связи':'Нет данных',(node.tunnel_access?.management?'Через '+node.tunnel_access.entry_name+' · ':'')+stamp(node.seen_at)],['CPU',row.cpu===null?'Нет свежих данных':pct(row.cpu),'Последний замер ОС'],['VPN-трафик',bytes(node.traffic.total),'За 7 дней']]);
   }
   function renderClientCheck(node){
-    const entry=clientChecks.get(node);let message='Прямая проверка с сервера панели. VPN-клиент передаёт и сверяет контрольные данные.';
+    const entry=clientChecks.get(node);
+    let message=window.RimeTransports?.labels(activeNode).length
+      ? 'Панель проверяет передачу данных через каждый выбранный профиль. Для успеха должны ответить все профили.'
+      : 'Прямая проверка с сервера панели. VPN-клиент передаёт и сверяет контрольные данные.';
     if(entry){
       const job=entry.job,result=job?.result||{},source=job?.source?.origin||'Сервер панели';
       const phases={configuration:'настройка',route:'прямой маршрут',client:'запуск клиента',connect:'подключение',payload:'передача трафика'};
@@ -218,11 +221,6 @@
     catch(error){if(current()){entry.busy=false;entry.error=error.message;renderClientCheck(node);}}
   }
 
-  function nodeLinks(){
-    const nodes=state.overview?.nodes||[];
-    document.querySelectorAll('#nodes-grid .node-card').forEach((card,i)=>{if(nodes[i])card.append(link('Открыть ноду →','#node/'+encodeURIComponent(nodes[i].id)));});
-    document.querySelectorAll('#overview-nodes tbody tr').forEach((row,i)=>{if(nodes[i])row.cells[0].replaceChildren(link(nodes[i].name,'#node/'+encodeURIComponent(nodes[i].id)));});
-  }
   function timeline(target,nodes,history,hours=24){
     target.replaceChildren();
     if(!history.length){target.append(el('p','История ещё собирается. Первый замер появится в течение минуты.','empty'));return;}
@@ -298,7 +296,7 @@
     const body=el('tbody');
     for(const row of rows){
       const n=row.node,main=el('tr',null,'monitor-row'),identity=el('div',null,'resource-identity');
-      main.dataset.node=n.id;identity.append(link(n.name,'#node/'+encodeURIComponent(n.id)),el('small',(n.role==='panel'?'Панель':n.protocol==='hysteria2'?'Hysteria2':'VLESS')+' · '+ageText(row.age),'muted'));
+      main.dataset.node=n.id;identity.append(link(n.name,'#node/'+encodeURIComponent(n.id)),el('small',(n.role==='panel'?'Панель':window.Rime.nodeProtocol(n))+' · '+ageText(row.age),'muted'));
       const state=el('div',null,'resource-status');state.append(el('span',row.access.label,'badge '+row.access.state));
       if(n.role!=='panel')state.append(el('small',row.access.detail,'muted'));
       const count=row.fresh&&n.metrics?.online_connections!=null?button(String(n.metrics.online_connections),()=>connections(n.id)):el('span','—','metric-unavailable');
@@ -455,7 +453,11 @@
     if(location.hash!=='#node/'+encodeURIComponent(id)&&location.hash!=='#node/'+id)return;
     const isHub=n.role==='panel'||n.id==='xray:local';nodeRole(isHub);
     quotaForm(n.quota||{});
-    activeNode=n;$('quota-save').disabled=false;$('node-title').textContent=n.name;$('node-subtitle').textContent=isHub?location.host+' · панель управления Rime':(n.address||n.id)+' · '+n.protocol;$('node-check').disabled=false;$('hub-refresh').disabled=false;
+    activeNode=n;$('quota-save').disabled=false;$('node-title').textContent=n.name;
+    const profiles=window.RimeTransports?.labels(n) || [];
+    $('node-subtitle').textContent=isHub?location.host+' · панель управления Rime':
+      (n.address||n.id)+' · '+window.Rime.nodeProtocol(n);
+    $('node-check').disabled=false;$('hub-refresh').disabled=false;
     for(const control of ['node-transfer','node-recovery','node-proxy'])$(control).disabled=false;
     $('node-client-access').hidden=isHub;
     renderNodeClientAccess(n);renderClientCheck(n.id);
@@ -487,9 +489,23 @@
     }
     if(n.id!=='xray:local'){const enabled=add('node-enabled','Нода включена','', 'checkbox');enabled.checked=n.settings.active!==0&&n.enabled!==0;}
     if(n.monitoring_only){for(const input of fields.querySelectorAll('input'))if(input.id!=='node-name')input.disabled=true;$('node-save-status').textContent='Параметры действующего Hy2 сохраняются на сервере. Здесь можно изменить только подпись.';}
-    const labels={domain:'Домен / SNI',vpn_port:'VPN-порт',port:'Порт службы',api_port:'API-порт',usage_coefficient:'Коэффициент учёта',status:'Статус службы',active:'Опубликована при установке'};
-    $('node-config').replaceChildren(...Object.entries({Адрес:n.address,Протокол:n.protocol,Версия:n.metrics.core_version||'Нет данных',...n.settings}).filter(([k])=>!['id','native_id','host_id'].includes(k)).flatMap(([k,v])=>[el('dt',labels[k]||k),el('dd',k==='active'?(v?'Да':'Нет'):v)]));
+    const labels={domain:'Домен / SNI',vpn_port:'VPN-порт',masque_port:'Порт MASQUE',port:'Порт службы',api_port:'API-порт',usage_coefficient:'Коэффициент учёта',status:'Статус службы',active:'Опубликована при установке'};
+    const settings={...n.settings};
+    if(profiles.length){
+      const types=window.RimeTransports.protocols(n);
+      const masquePort=n.masque_port ?? settings.masque_port;
+      if(types.includes('MASQUE'))settings.masque_port=masquePort ?? settings.vpn_port;
+      else delete settings.masque_port;
+      if(types.includes('XHTTP'))labels.vpn_port='Порт XHTTP';
+      else delete settings.vpn_port;
+    }
+    $('node-config').replaceChildren(...Object.entries({Адрес:n.address,Протокол:window.Rime.nodeProtocol(n),Версия:n.metrics.core_version||'Нет данных',...settings}).filter(([k])=>!['id','native_id','host_id','transport_profiles'].includes(k)).flatMap(([k,v])=>[el('dt',labels[k]||k),el('dd',k==='active'?(v?'Да':'Нет'):v)]));
     const hostBox=$('node-hosts');hostBox.replaceChildren();
+    if(!isHub && profiles.length){
+      const list=el('ul',null,'node-profiles');
+      for(const label of profiles)list.append(el('li',label));
+      hostBox.append(el('h3','Профили подключения'),list);
+    }
     let subscription=$('node-subscription');
     if(!subscription){subscription=el('div');subscription.id='node-subscription';hostBox.before(subscription);}
     subscription.replaceChildren();
@@ -506,7 +522,7 @@
       subscription.append(toggle,status);
     }
     // Addresses already bound to another node belong to that node's card.
-    const ownHosts=n.hosts.filter(host=>!host.node||host.node===n.id);
+    const ownHosts=profiles.length ? [] : (n.hosts || []).filter(host=>!host.node||host.node===n.id);
     if(!isHub&&ownHosts.length){hostBox.append(el('h3','Адреса этой ноды'),el('p','Отмеченные адреса принадлежат этой ноде. Они нужны пользователям с выбранными нодами: такие пользователи получают только адреса своих нод. Отключённый адрес не выдаётся никому.','small muted'));
       for(const host of ownHosts){
         const label=el('label',null,'check'),input=el('input');input.type='checkbox';input.value=host.id;input.checked=host.node===n.id||host.id===n.settings.host_id;
@@ -522,14 +538,14 @@
     chart($('node-traffic-chart'),n.traffic.series);
     $('node-traffic-status').textContent=n.meter?'VPN-данные с '+stamp(n.meter.history_started_at)+'. Загрузка: '+bytes(n.meter.upload_bytes)+' · скачивание: '+bytes(n.meter.download_bytes)+'. '+(n.meter.average_bytes_per_second==null?'Скорость ещё не рассчитана.':'Средняя скорость: '+bytes(n.meter.average_bytes_per_second)+'/с за '+Math.round(n.meter.interval_seconds)+' с.')+(n.meter.state!=='active'?' Учёт не обновляется — проверьте событие агента.':'')+(n.meter.possible_loss_intervals?' Есть интервалы после перезапуска ядра с возможным недоучётом.':''):'Показаны зарегистрированные байты за период. Отсутствующая история не заменяется нулями.';
     const topUsers=[...n.traffic.users].sort((a,b)=>(b.hysteria2+b.xray)-(a.hysteria2+a.xray)).slice(0,10);
-    table($('node-traffic-users'),['Пользователь','Hysteria2','VLESS / Xray'],topUsers.map(u=>[button(u.username,()=>openUser(u.username)),bytes(u.hysteria2),bytes(u.xray)]));
+    table($('node-traffic-users'),['Пользователь','Hysteria2','Xray'],topUsers.map(u=>[button(u.username,()=>openUser(u.username)),bytes(u.hysteria2),bytes(u.xray)]));
     $('node-report').href='#traffic/'+encodeURIComponent(n.id);
     if(n.traffic.users.length>10){const all=link('Все '+n.traffic.users.length+' пользователей в отчёте →','#traffic/'+encodeURIComponent(n.id));$('node-traffic-users').append(el('p','Показаны 10 пользователей с наибольшим расходом.','small muted'),all);}
   }
   $('node-settings').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;try{
     if(activeNode?.id==='xray:local')throw new Error('В карточке хаба нет настроек выходной ноды.');
     const value=id=>$(id)?.value||null,number=id=>$(id)?Number($(id).value):null;
-    const data={name:value('node-name'),host_ids:activeNode.hosts.length?[...document.querySelectorAll('#node-hosts input:checked')].map(x=>Number(x.value)):null,address:value('node-address'),origin_address:value('node-origin-address'),port:number('node-port'),api_port:number('node-api-port'),vpn_port:number('node-vpn-port'),usage_coefficient:number('node-coefficient'),enabled:$('node-enabled')?.checked??null,active:$('node-enabled')?.checked??null};
+    const data={name:value('node-name'),host_ids:!window.RimeTransports?.labels(activeNode).length && activeNode.hosts?.length?[...document.querySelectorAll('#node-hosts input:checked')].map(x=>Number(x.value)):null,address:value('node-address'),origin_address:value('node-origin-address'),port:number('node-port'),api_port:number('node-api-port'),vpn_port:number('node-vpn-port'),usage_coefficient:number('node-coefficient'),enabled:$('node-enabled')?.checked??null,active:$('node-enabled')?.checked??null};
     const result=await api('/api/fleet/nodes/'+encodeURIComponent(activeNode.id),{method:'PUT',timeoutMs:120000,json:activeNode.monitoring_only?{name:data.name}:data});
     $('node-save-status').textContent=result.reconnect_scheduled?'Сохранено. Переподключение ноды запущено.':'Настройки сохранены и применены.';await window.Rime.refresh();
   }catch(err){$('node-save-status').textContent=err.message;}finally{b.disabled=false;}});
@@ -590,9 +606,9 @@
     const dates=new Intl.DateTimeFormat('ru-RU',{timeZone:'UTC',day:'2-digit',month:'short'});
     const from=Date.parse(data.from?.replace(' ','T')||''),to=Date.parse(data.to?.replace(' ','T')||'');
     const period=Number.isFinite(from)&&Number.isFinite(to)?dates.format(from)+' — '+dates.format(to-1)+' · UTC':'Выбранный период · UTC';
-    metrics($('report-summary'),[['VPN-трафик',bytes(data.total),period],['Hysteria2',bytes(data.totals.hysteria2),'Отправлено + получено'],['VLESS / Xray',bytes(data.totals.xray),'Сумма направлений'],['Пользователей',data.users.length,'С расходом за период']]);
+    metrics($('report-summary'),[['VPN-трафик',bytes(data.total),period],['Hysteria2',bytes(data.totals.hysteria2),'Отправлено + получено'],['Xray',bytes(data.totals.xray),'VLESS и MASQUE'],['Пользователей',data.users.length,'С расходом за период']]);
     const users=[...data.users].sort((a,b)=>(b.hysteria2+b.xray)-(a.hysteria2+a.xray)),shown=reportUsersExpanded?users:users.slice(0,10);
-    table($('traffic-users'),['Пользователь','Всего','Hysteria2','VLESS'],shown.map(user=>[
+    table($('traffic-users'),['Пользователь','Всего','Hysteria2','Xray'],shown.map(user=>[
       user.username?button(user.username,()=>{$('filter-user').value=user.username;loadTraffic();}):'Удалённый пользователь',
       shareCell(user.hysteria2+user.xray,data.total),bytes(user.hysteria2),bytes(user.xray)]));
     $('traffic-user-count').textContent=users.length>10&&!reportUsersExpanded?'Топ 10 из '+users.length:users.length+' пользователей';
@@ -606,7 +622,7 @@
     if(includeHy2){paragraphs.push(data.hy2_first_sample_hour?'Подтверждённые выборки Hysteria2 с '+data.hy2_first_sample_hour+' UTC.':'За этот период подтверждённые выборки Hysteria2 отсутствуют.');paragraphs.push('Пользователи отправили '+bytes(data.hy2_upload_bytes)+' и получили '+bytes(data.hy2_download_bytes)+'.');}
     if(gaps)paragraphs.push('В истории отмечено '+gaps+' интервалов задержки или смены процесса. Пропуски на графике показаны разрывами.');
     if(data.gap_history_complete===false)paragraphs.push('История диагностики ограничена сроком хранения'+(data.gap_retention_days?' '+data.gap_retention_days+' дней':'')+'.');
-    paragraphs.push('В отчёте учтён VPN-трафик Hysteria2 и VLESS. HTTP/HTTPS-прокси учитывается сетевыми метриками ОС. Объём сгруппирован по часу начисления. В штатной истории Xray направления объединены. Тег использует текущий состав группы.');
+    paragraphs.push('В отчёте учтён VPN-трафик Hysteria2, VLESS и MASQUE. HTTP/HTTPS-прокси учитывается сетевыми метриками ОС. Объём сгруппирован по часу начисления. В штатной истории Xray направления объединены. Тег использует текущий состав группы.');
     $('traffic-coverage').replaceChildren(...paragraphs.map(text=>el('p',text)));
   }
   $('traffic-users-more').addEventListener('click',()=>{reportUsersExpanded=!reportUsersExpanded;if(state.traffic)report(state.traffic);});
@@ -619,7 +635,7 @@
   $('traffic-reset').addEventListener('click',()=>{for(const key of ['protocol','node','tag','user'])$('filter-'+key).value='';document.querySelector('[data-traffic-days="7"]').click();});
   window.RimeConsole={
     resetSession(){userRequest++;pickerRequest++;monitorRequest++;nodeRequest++;tagEpoch++;clientCheckEpoch++;for(const entry of clientChecks.values())clearTimeout(entry.timer);clientChecks.clear();tagValues=null;tagAt=0;tagPending=null;offset=0;total=0;editing=null;activeNode=null;connectionNode=null;monitorData=null;monitorFailed=false;expandedMonitorNodes.clear();monitorLimit=50;reportUsersExpanded=false;reportScope='';$('user-form').reset();$('subscription-url').value='';},
-    events,nodeLinks,report,connectionLink,connectionLabel,
+    events,report,connectionLink,connectionLabel,
     navigate(page){if(!state.token)return;return run(async()=>{
       if(page==='users')await Promise.all([tags(),users()]);
       if(page==='traffic')await Promise.all([tags(),picker()]);

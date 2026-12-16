@@ -17,6 +17,8 @@ class Registry:
             db.execute('''CREATE TABLE IF NOT EXISTS fleet_external_links(
                 node TEXT PRIMARY KEY,prefix TEXT NOT NULL,suffix TEXT NOT NULL,position INTEGER NOT NULL)''')
             db.execute('CREATE TABLE IF NOT EXISTS fleet_legacy_retired(node TEXT PRIMARY KEY,transfer_id TEXT NOT NULL)')
+            from .transport_profiles import initialize
+            initialize(db)
 
     def authorize(self,node,header,db=None):
         if db is None:
@@ -40,11 +42,44 @@ class Registry:
         links += [(r['id'],f"hysteria2://{quote(str(auth),safe='')}@{r['domain']}:{r['port']}/?sni={r['domain']}#{quote(r['name'],safe='')}") for r in rows if r['id'] not in external_nodes]
         return [relays.published_link(node,link) if relays else link for node,link in links]
 
+    def transport_links(self, proxies, inbounds, *, as_outbounds=False):
+        from .access import current
+        from .relay_routes import current as relays
+        from .transport_profiles import Profiles
+        if current is None:
+            return []
+        settings=proxies.get('vless')
+        auth=getattr(settings,'id',None) or (settings.get('id') if isinstance(settings,dict) else None)
+        if not auth:
+            return []
+        with self.store.connection() as db:
+            rows=db.execute('''SELECT m.native_id,m.name,m.domain,t.spec FROM fleet_managed m
+                JOIN fleet_transport_profiles t ON t.job=m.id
+                WHERE m.active=1 AND m.native_id IS NOT NULL ORDER BY m.id''').fetchall()
+            if not rows:return []
+            user=self.store.users(db).get(str(auth))
+            if not user or not self.store.allowed(user):return []
+            hidden=current.hidden(db)
+            links=[]
+            for row in rows:
+                node='xray:'+str(row['native_id'])
+                if node in hidden or not current.allows(user['id'],node,db):continue
+                spec=Profiles.decode(row['spec'])
+                if spec.source not in inbounds.get('vless',[]):continue
+                email=f"{user['id']}.{user['username']}"
+                routes=relays.endpoint_map(node) if relays else {}
+                if routes and any(('vpn',port,net) not in routes for port,_,net in spec.publish()):
+                    continue
+                produce=spec.outbounds if as_outbounds else spec.links
+                links.extend(produce(row['domain'],row['name'],email,auth,routes))
+            return links
+
     def install_links(self):
         from app.subscription import share
         from app.models import user
         from .subscription_hy2 import add_clash_hy2,add_singbox_hy2
         original=share.generate_v2ray_links
+        original_json=share.generate_v2ray_json_subscription
         original_singbox=share.generate_singbox_subscription
         original_clash=share.generate_clash_subscription
         def authorized_links(proxies):
@@ -54,7 +89,19 @@ class Registry:
                     return self.links(auth) if auth else []
             return []
         def generate(proxies,inbounds,extra_data,reverse):
-            return original(proxies,inbounds,extra_data,reverse)+authorized_links(proxies)
+            return (original(proxies,inbounds,extra_data,reverse)+authorized_links(proxies)
+                    +self.transport_links(proxies,inbounds))
+        def generate_json(proxies,inbounds,extra_data,reverse,hosts=None,inbound_config=None):
+            rendered=original_json(proxies,inbounds,extra_data,reverse,hosts=hosts,inbound_config=inbound_config)
+            # Recovery probes select a specific host list and must never inherit other nodes.
+            if hosts is not None or inbound_config is not None:return rendered
+            variants=self.transport_links(proxies,inbounds,as_outbounds=True)
+            if not variants:return rendered
+            from app.subscription.v2ray import V2rayJsonConfig
+            extra=V2rayJsonConfig()
+            for _,label,outbound in variants:
+                extra.add_config(label,[dict(outbound,tag='proxy')])
+            return json.dumps(json.loads(rendered)+extra.config,ensure_ascii=False,indent=4)
         def generate_singbox(proxies,inbounds,extra_data,reverse):
             config=original_singbox(proxies,inbounds,extra_data,reverse)
             return add_singbox_hy2(config,authorized_links(proxies))
@@ -62,6 +109,7 @@ class Registry:
             config=original_clash(proxies,inbounds,extra_data,reverse,is_meta)
             return add_clash_hy2(config,authorized_links(proxies),meta=is_meta)
         share.generate_v2ray_links=generate;user.generate_v2ray_links=generate
+        share.generate_v2ray_json_subscription=generate_json
         share.generate_singbox_subscription=generate_singbox
         share.generate_clash_subscription=generate_clash
 
@@ -87,6 +135,9 @@ class Registry:
             with self.store.connection(write=True) as db:
                 db.execute('INSERT INTO fleet_managed(id,protocol,token_hash,name,domain,port,native_id) VALUES(?,?,?,?,?,?,?)',
                     (job,d['protocol'],hashlib.sha256(token.encode()).hexdigest(),d['name'],d['domain'],d['vpn_port'],native_id))
+                if d.get('transport_profiles'):
+                    from .transport_profiles import Profiles
+                    Profiles.make(job,d,settings).save(db)
             if d['protocol']=='hysteria2':operations.ensure_node(job,d['name'],address=d.get('address') or d['host'])
             else:
                 operations.observers.register_native('xray:'+str(native_id),token,d['domain'],d['vpn_port'])
@@ -143,7 +194,7 @@ class Registry:
             if row is None:raise ValueError('Регистрация новой ноды отсутствует')
             node_id=job if d['protocol']=='hysteria2' else 'xray:'+str(row['native_id'])
             host_id=None
-            if d['protocol']=='vless' and not row['active']:
+            if d['protocol']=='vless' and not row['active'] and not d.get('transport_profiles'):
                 t=settings['vless_template']
                 with GetDB() as db:
                     remark=d['name']+' ['+job+']'

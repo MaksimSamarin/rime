@@ -100,6 +100,18 @@ class Resources:
                 if int(fields[1].rsplit(':',1)[1],16)!=port:continue
                 if fields[3]==('0A' if protocol=='xray' else '07'):listening=True
                 if protocol=='xray' and fields[3]=='01':connections+=1;socket_rows.append((6 if filename.endswith('6') else 4,fields))
+        if self.config.get('vpn_listeners'):
+            expected={(int(number),network) for number,network in self.config['vpn_listeners']}
+            found=set()
+            for network in ('tcp','udp'):
+                for suffix in ('','6'):
+                    path=self.proc/'net'/(network+suffix)
+                    if not path.exists():continue
+                    for line in path.read_text().splitlines()[1:]:
+                        fields=line.split()
+                        if fields[3]==('0A' if network=='tcp' else '07'):
+                            found.add((int(fields[1].rsplit(':',1)[1],16),network))
+            listening=expected<=found
         running=False;processes=[]
         for path in self.proc.iterdir():
             if not path.name.isdigit():continue

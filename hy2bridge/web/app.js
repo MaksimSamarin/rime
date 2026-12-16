@@ -46,12 +46,28 @@
     headers.forEach(h=>{const th=el("th",h);th.scope="col";tr.append(th);});thead.append(tr);t.append(thead);
     const body=el("tbody");t.append(body);let offset=0;
     const more=el('button','Показать ещё 100 строк','button secondary');more.type='button';
-    const render=()=>{const end=Math.min(offset+100,rows.length),fragment=document.createDocumentFragment();for(;offset<end;offset++){const tr=el('tr');for(const value of rows[offset]){const td=el('td');if(value instanceof Node)td.append(value);else td.textContent=value==null?'—':String(value);tr.append(td);}fragment.append(tr);}body.append(fragment);more.hidden=offset>=rows.length;more.textContent=`Показать ещё · ${offset} из ${rows.length}`;};
+    const render=()=>{
+      const end=Math.min(offset+100,rows.length),fragment=document.createDocumentFragment();
+      const mobileLabels=target.id==='node-checks'||target.closest?.('.relay-route');
+      for(;offset<end;offset++){
+        const tr=el('tr');
+        rows[offset].forEach((value,i)=>{
+          const td=el('td');
+          if(mobileLabels)td.dataset.column=headers[i];
+          if(value instanceof Node)td.append(value);
+          else td.textContent=value==null?'—':String(value);
+          tr.append(td);
+        });
+        fragment.append(tr);
+      }
+      body.append(fragment);more.hidden=offset>=rows.length;
+      more.textContent=`Показать ещё · ${offset} из ${rows.length}`;
+    };
     more.addEventListener('click',render);render();target.replaceChildren(t,more);
   }
   const chartStates=new WeakMap();
   const chartTime=new Intl.DateTimeFormat('ru-RU',{timeZone:'UTC',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});
-  const protocolGroups=[{key:'hysteria2',label:'Hysteria2',color:'hy'},{key:'xray',label:'VLESS / Xray',color:'xr'}];
+  const protocolGroups=[{key:'hysteria2',label:'Hysteria2',color:'hy'},{key:'xray',label:'Xray',color:'xr'}];
   function chart(target,series,groups=protocolGroups){
     let entry=chartStates.get(target);
     if(!entry){
@@ -113,12 +129,46 @@
     if(!events.length){empty(target,"Открытых ошибок нет.");return;}
     target.replaceChildren();for(const item of events.slice(0,5)){const row=el("div",null,"event"),icon=el("span",item.resolved_at?"✓":"!","event-icon"),body=el("div");body.append(el("p",item.message),el("time",item.node+" · "+stamp(item.last_at)));row.append(icon,body);target.append(row);}
   }
-  function nodeName(node){const d=el("div");d.append(el("strong",node.name),el("span",node.address||node.id,"small muted"));return d;}
+  function nodeLink(node, title) {
+    const a=el('a',title,'text-link');
+    a.href='#node/'+encodeURIComponent(node.id);
+    return a;
+  }
+  function nodeProtocol(node) {
+    const types=window.RimeTransports?.protocols(node) || [];
+    return types.join(' · ') || protocolNames[node.protocol] || node.protocol;
+  }
   function renderNodes(nodes){
-    table($("overview-nodes"),["Нода","Протокол","Состояние","TCP / экземпляры Hy2","Свободно на диске","Последний сигнал"],nodes.map(n=>[nodeName(n),protocolNames[n.protocol]||n.protocol,nodeBadge(n),window.RimeConsole?.connectionLink(n)??n.metrics.online_connections,bytes(n.metrics.disk_free_bytes),n.status_source==="marzban"?"Управляется Rime":stamp(n.seen_at)]));
-    const grid=$("nodes-grid");grid.replaceChildren();if(!nodes.length){empty(grid,"Нод пока нет. Добавьте первый сервер.");return;}
-    for(const n of nodes){const card=el("article",null,"card node-card"),header=el("header"),name=el("div");name.append(el("h2",n.name),el("p",protocolNames[n.protocol]||n.protocol,"small muted"));header.append(name,nodeBadge(n));card.append(header,el("p",n.address||n.id,"address"));if(n.subscription_hidden)card.append(el("p","Скрыта из подписок","badge degraded"));const dl=el("dl");for(const [label,value] of [[window.RimeConsole?.connectionLabel(n)||"Подключения",window.RimeConsole?.connectionLink(n)??n.metrics.online_connections??"—"],["Загрузка ОС",n.metrics.cpu_load1==null?"—":n.metrics.cpu_load1.toFixed(2)],["Доступно RAM",bytes(n.metrics.mem_available_bytes)],["Свободно на диске",bytes(n.metrics.disk_free_bytes)]]){const d=el("div");const valueCell=el("dd");if(value instanceof Node)valueCell.append(value);else valueCell.textContent=value;d.append(el("dt",label),valueCell);dl.append(d);}card.append(dl,el("footer",n.status_source==="marzban"?"Состояние из Rime · ресурсы ОС: "+stamp(n.seen_at):`Сигнал: ${stamp(n.seen_at)} · ${n.monitoring_only?"Мониторинг ОС · прежний Hy2-мост":n.metrics.accounting_durable?"Долговечный учёт":"Обычные счётчики"}`));grid.append(card);}
-    window.RimeConsole?.nodeLinks();
+    if (pageName()==='overview') {
+      table($("overview-nodes"),["Нода","Протокол","Состояние","TCP / экземпляры Hy2","Свободно на диске","Последний сигнал"],
+        nodes.map(n=>[nodeLink(n,n.name),nodeProtocol(n),nodeBadge(n),
+          window.RimeConsole?.connectionLink(n)??n.metrics.online_connections,bytes(n.metrics.disk_free_bytes),
+          n.status_source==="marzban"?"Управляется Rime":stamp(n.seen_at)]));
+      return;
+    }
+    const grid=$("nodes-grid");
+    if(!nodes.length){grid.replaceChildren();empty(grid,"Нод пока нет. Добавьте первый сервер.");return;}
+    grid.replaceChildren(...nodes.map(n=>{
+      const card=el("article",null,"card node-card"),header=el("header"),name=el("div");
+      name.append(el("h2",n.name),el("p",nodeProtocol(n),"small muted"));
+      header.append(name,nodeBadge(n));
+      card.append(header,el("p",n.address||n.id,"address"));
+      if(n.subscription_hidden)card.append(el("p","Скрыта из подписок","badge degraded"));
+      const dl=el("dl");
+      for(const [label,value] of [
+        [window.RimeConsole?.connectionLabel(n)||"Подключения",window.RimeConsole?.connectionLink(n)??n.metrics.online_connections??"—"],
+        ["Загрузка ОС",n.metrics.cpu_load1==null?"—":n.metrics.cpu_load1.toFixed(2)],
+        ["Доступно RAM",bytes(n.metrics.mem_available_bytes)],["Свободно на диске",bytes(n.metrics.disk_free_bytes)]
+      ]){
+        const d=el("div"),valueCell=el("dd");
+        if(value instanceof Node)valueCell.append(value);else valueCell.textContent=value;
+        d.append(el("dt",label),valueCell);dl.append(d);
+      }
+      const note=n.status_source==="marzban"?"Состояние из Rime · ресурсы ОС: "+stamp(n.seen_at):
+        `Сигнал: ${stamp(n.seen_at)} · ${n.monitoring_only?"Мониторинг ОС · прежний Hy2-мост":n.metrics.accounting_durable?"Долговечный учёт":"Обычные счётчики"}`;
+      card.append(dl,el("footer",note),nodeLink(n,"Открыть ноду →"));
+      return card;
+    }));
   }
   let nodeOptionsKey='';
   function syncNodeOptions(nodes){
@@ -168,7 +218,7 @@
       chart($("traffic-chart"),data.chart_series||data.series,groups);
       $("traffic-legend").replaceChildren(...groups.map((group,index)=>{const span=el('span'),mark=el('i',null,group.color||'series-'+index);span.append(mark,document.createTextNode(group.label));return span;}));
       $("traffic-group-note").textContent=data.chart_note||'';
-      if(!window.RimeConsole?.report)table($("traffic-users"),["Пользователь","Всего","Hysteria2","VLESS / Xray"],data.users.map(r=>[r.username,bytes(r.hysteria2+r.xray),bytes(r.hysteria2),bytes(r.xray)]));
+      if(!window.RimeConsole?.report)table($("traffic-users"),["Пользователь","Всего","Hysteria2","Xray"],data.users.map(r=>[r.username,bytes(r.hysteria2+r.xray),bytes(r.hysteria2),bytes(r.xray)]));
       loadTraffic.appliedParams=params;$("traffic-status").classList.remove('error');$("traffic-status").textContent=`Сформировано ${stamp(Date.now()/1000)}.`;
     }catch(e){if(request===trafficRequest&&version===session.version&&e.name!=="SessionChangedError"){$("traffic-status").classList.add('error');$("traffic-status").textContent=e.message+(loadTraffic.appliedParams===params?' Показан последний успешный отчёт.':'');if(loadTraffic.appliedParams!==params){state.traffic=null;for(const id of ['report-summary','traffic-users','traffic-by-node','traffic-chart'])$(id).replaceChildren();$("traffic-total").textContent='Отчёт не загружен';$("traffic-coverage").textContent='';$("traffic-quality").className='badge unknown';$("traffic-quality").textContent='Нет отчёта';$("traffic-user-count").textContent='';$("traffic-users-more").hidden=true;}}}
     finally{if(request===trafficRequest)$("traffic-chart").removeAttribute('aria-busy');}
@@ -199,6 +249,7 @@
     return owner.promise;
   }
   let deployRequest=0;
+  const transportChooser=window.RimeTransports?.create($('deploy-form'),api,invalidateDeployVerification);
   function invalidateDeployVerification(){
     deployRequest++;state.draft=null;state.plan=null;clearTimeout(state.planTimer);
     $("host-key-card").hidden=true;$("plan-card").hidden=true;$("host-key").textContent="";
@@ -218,6 +269,8 @@
     try{storage?.removeItem("rime.provision.job");}catch{}
     $("deploy-form").reset();syncDeployAuth();$("deploy-form").hidden=false;$("deploy-error").textContent="";
     const form=$("deploy-form");form.elements.namedItem('move_node').value='';form.elements.namedItem('protocol').disabled=false;
+    transportChooser?.reset();
+    $('deploy-tls').open=false;
     for(const option of form.elements.namedItem('protocol').options||[])if(option.value==='vless')option.textContent='VLESS · gRPC + TLS';
     for(const name of ['name','domain','vpn_port'])form.elements.namedItem(name).readOnly=false;
     $('transfer-notice').hidden=true;$('deploy-title').textContent='Добавить ноду';$('deploy-description').textContent='Укажите доступ. Панель проверит сервер и подготовит установку.';
@@ -239,6 +292,7 @@
     const form=$('deploy-form');
     for(const name of ['name','protocol','domain','vpn_port'])form.elements.namedItem(name).value=source[name];
     form.elements.namedItem('move_node').value=node;form.elements.namedItem('protocol').disabled=true;
+    transportChooser?.sync();
     for(const option of form.elements.namedItem('protocol').options||[])if(option.value==='vless')option.textContent='VLESS · сохранённые входы';
     for(const name of ['name','domain','vpn_port'])form.elements.namedItem(name).readOnly=true;
     $('deploy-title').textContent='Перенести ноду '+source.name;$('breadcrumb').textContent='Перенос ноды';document.title='Перенос ноды · Rime';
@@ -286,6 +340,8 @@
     const route=location.hash.slice(1)||'overview',page=route.split('/')[0];
     const selected=titles[page]?page:'overview';
     if(lastRoute!==route){
+      // Leaving an unfinished wizard must not leave credentials or a trusted host in the next draft.
+      if(lastRoute==='deploy' && selected!=='deploy' && !state.currentJob)resetWizard();
       lastRoute=route;appliedTrafficContext=null;window.scrollTo(0,0);
       if(selected==='traffic')clearTrafficReport();
     }
@@ -348,6 +404,7 @@
       data.ssh_port=Number(data.ssh_port);data.vpn_port=Number(data.vpn_port);
       if(data.move_node)data.protocol=$('deploy-form').elements.namedItem('protocol').value;
       else delete data.move_node;
+      if(transportChooser && !transportChooser.prepare(data))return;
       const useKey=$("deploy-auth-method").value==="key";
       data.password=useKey?"":data.password||"";data.private_key=useKey?data.private_key||"":"";data.key_passphrase=useKey?data.key_passphrase||"":"";
       if(!data.cleanup_job)delete data.cleanup_job;
@@ -355,15 +412,21 @@
       if(!useKey&&!data.password)throw new Error("Введите пароль пользователя сервера.");
       const options=await api("/api/fleet/provision/options");
       if(request!==deployRequest)return;
-      if(!options.enabled||!options.protocols[data.protocol])throw new Error("Установка выбранного протокола не настроена на панели.");
-      if(!options.automatic_tls&&!data.certificate&&!data.certificate_key)throw new Error("Укажите свой TLS-сертификат и ключ в дополнительных настройках.");
+      if(!options.enabled || !data.transport_profiles && !options.protocols?.[data.protocol])
+        throw new Error("Установка выбранного протокола не настроена на панели.");
+      if(data.transport_profiles && !transportChooser.revalidate(data,options))return;
+      if((!options.automatic_tls || data.certificate || data.certificate_key) &&
+         (!data.certificate?.trim() || !data.certificate_key?.trim())){
+        $('deploy-tls').open=true;
+        throw new Error("В разделе TLS укажите и сертификат, и его приватный ключ.");
+      }
       state.draft=data;
       const scan=await api("/api/fleet/provision/host-key",{method:"POST",timeoutMs:45000,json:{host:data.host,ssh_port:data.ssh_port}});
       if(request!==deployRequest||state.draft!==data)return;
       data.fingerprint=scan.fingerprint;data.address=scan.address;
       $("host-key").textContent=scan.fingerprint;$("trust-host").checked=false;$("verify-host").disabled=true;
       $("host-key-card").hidden=false;$("host-key-card").scrollIntoView({block:"center"});
-    }catch(err){if(request===deployRequest)$("deploy-error").textContent=err.message;}
+    }catch(err){if(request===deployRequest){$("deploy-error").textContent=err.message;$("deploy-error").focus();}}
     finally{if(request===deployRequest)$("preflight").disabled=false;}
   });
   $("trust-host").addEventListener("change",()=>$("verify-host").disabled=!$("trust-host").checked);
@@ -374,13 +437,22 @@
       const plan=await api("/api/fleet/provision/preflight",{method:"POST",timeoutMs:90000,json:draft});
       if(request!==deployRequest||state.draft!==draft)return;
       state.plan=plan;clearTimeout(state.planTimer);state.planTimer=setTimeout(async()=>{if(state.plan?.id===plan.id){const moving=state.draft?.move_node;try{if(moving)await prepareTransfer(moving);else resetWizard();$("deploy-error").textContent="План истёк. Введите доступ и повторите проверку.";}catch(error){resetWizard();showError(error.message);}}},Math.max(0,plan.expires_at*1000-Date.now()));
-      const list=el("dl");for(const [key,value] of Object.entries(plan.summary||{})){list.append(el("dt",key,"muted"),el("dd",value));}
+      const list=el("dl");
+      for(const [key,value] of Object.entries(plan.summary||{})){
+        const label=draft.transport_profiles && key==='Протокол' ? 'Профили' :
+          draft.transport_profiles && key==='Порт' ? 'Порты' : key;
+        list.append(el("dt",label,"muted"),el("dd",value));
+      }
       const checks=el("ul");for(const c of plan.checks||[])checks.append(el("li",(c.passed?"✓ ":"! ")+c.message));
       $("plan-details").replaceChildren(list,checks);$("plan-card").hidden=false;$("host-key-card").hidden=true;$("deploy-form").hidden=true;$("step-2").classList.add("active");$("deploy-confirm").disabled=!plan.ready;$("plan-card").scrollIntoView({block:"start"});
     }catch(err){if(request===deployRequest){$("deploy-error").textContent=err.message;$("deploy-error").scrollIntoView({block:"center"});}}
     finally{if(request===deployRequest)$("verify-host").disabled=!$("trust-host").checked;}
   });
-  $("plan-cancel").addEventListener("click",()=>{$("plan-card").hidden=true;$("deploy-form").hidden=false;state.plan=null;});
+  $("plan-cancel").addEventListener("click",()=>{
+    invalidateDeployVerification();
+    $("deploy-form").hidden=false;
+    $("deploy-form").elements.namedItem('host').focus();
+  });
   window.addEventListener("hashchange",()=>{if(pageName()==="deploy"&&state.token)restoreJob();});
   async function pollJob(id){
     clearTimeout(state.jobTimer);
@@ -424,13 +496,14 @@
       const field=$("deploy-form").elements.namedItem(key);
       if(field&&previous.context[key]!=null)field.value=previous.context[key];
     }
+    transportChooser?.restore(previous.context);
     if(previous.state==="failed")$("deploy-form").elements.namedItem("cleanup_job").value=previous.id;
     $("deploy-error").textContent="Введите SSH-пароль или ключ заново. Перед установкой панель проверит остатки предыдущей попытки.";
     $("deploy-form").elements.namedItem("password").focus();
   });
   const now=new Date(),start=new Date(now);start.setUTCDate(start.getUTCDate()-6);$("filter-start").value=start.toISOString().slice(0,10);$("filter-end").value=now.toISOString().slice(0,10);
   function invalidateNodes(aliases){state.revision++;state.traffic=null;state.events=state.events.filter(e=>!aliases.includes(e.node));if(state.overview){state.overview.nodes=state.overview.nodes.filter(n=>!aliases.includes(n.id));state.overview.events=state.events;state.overview.summary=Object.fromEntries(['healthy','offline','degraded','unknown'].map(s=>[s,state.overview.nodes.filter(n=>n.state===s).length]));renderOverview(state.overview,null);}$("overview-chart").replaceChildren();$("metric-traffic").textContent='…';for(const id of ['traffic-users','traffic-by-node','traffic-chart','edit-nodes'])$(id)?.replaceChildren();}
-  window.Rime={api,el,table,chart,bytes,stamp,state,badge,nodeBadge,refresh,showError,loadTraffic,invalidateNodes,canAutoRefresh,prepareTransfer,resumeJob};
+  window.Rime={api,el,table,chart,bytes,stamp,state,badge,nodeBadge,nodeProtocol,refresh,showError,loadTraffic,invalidateNodes,canAutoRefresh,prepareTransfer,resumeJob};
   async function poll(){
     try{
       if(canAutoRefresh())await refresh({background:true});

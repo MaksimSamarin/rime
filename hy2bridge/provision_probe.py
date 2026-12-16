@@ -27,6 +27,14 @@ class ProvisionProbe:
         if not account or not self.store.allowed(account[1]):
             raise ProvisionError('Активная учётная запись проверки не настроена')
         auth,user=account
+        if source.get('transport_profiles'):
+            from .transport_profiles import Profiles
+            spec=Profiles(source['managed']['id'],source['transport_source'],tuple(source['transport_profiles']),
+                          source['vpn_port'],source['masque_port'])
+            target=spec.probe(source['node'],data['address'],source['domain'],
+                              f"{user['id']}.{user['username']}",auth,self.settings.get('panel_ca_file'))
+            return [{**target,'variants':[],'config':config,'transport_profiles':[mode]}
+                    for mode,config in zip(spec.modes,target['variants'])]
         address=data['address']
         if source['protocol']=='hysteria2':
             hostname=source['domain']
@@ -92,7 +100,7 @@ class ProvisionProbe:
 
     def run_targets(self,targets,job):
         for target in targets:
-            settings={'direct_targets':[target['expected_ip']],'xray_binary':xray_probe_binary(self.settings),
+            settings={'direct_targets':[target['expected_ip']],'xray_binary':xray_probe_binary(self.settings,target),
                       'hysteria_binary':self.settings.get('hysteria_binary','')}
             with self.lock:
                 for attempt in range(3):
@@ -109,6 +117,8 @@ class ProvisionProbe:
             account = next(((auth, user) for auth, user in users.items()
                             if user['username'] == self.settings.get('probe_username')), None)
             row = db.execute('SELECT * FROM fleet_managed WHERE id=?', (job,)).fetchone()
+            from .transport_profiles import load
+            spec=load(db,job=job)
         if not account or not self.store.allowed(account[1]):
             raise ProvisionError('Активная учётная запись клиентской проверки не настроена')
         if row is None:
@@ -116,6 +126,9 @@ class ProvisionProbe:
         auth, user = account
         node = job if row['native_id'] is None else 'xray:' + str(row['native_id'])
         address = data.get('address') or data['host']
+        if spec:
+            return spec.probe(node,address,row['domain'],f"{user['id']}.{user['username']}",
+                              auth,self.settings.get('panel_ca_file'))
         if getattr(self,'transfer',None) and row['active']:
             profile=self.transfer.recovery.load(node)
             if profile.get('vpn'):
@@ -179,7 +192,7 @@ class ProvisionProbe:
     def run(self, job, data, attempts=3, follow_dns=False):
         target = self.active_target(job, data) if follow_dns else self.target(job, data)
         settings = {'direct_targets': [target['expected_ip']],
-                    'xray_binary': xray_probe_binary(self.settings),
+                    'xray_binary': xray_probe_binary(self.settings,target),
                     'hysteria_binary': self.settings.get('hysteria_binary', '')}
         with self.lock:
             result = None
@@ -194,7 +207,10 @@ class ProvisionProbe:
                     return result
                 if attempt + 1 < attempts:
                     time.sleep(1)
-        raise ProvisionError('VPN-трафик с сервера панели не прошёл; этап ' + result['stage'])
+        from .transport_profiles import PROFILES
+        name=PROFILES.get(result.get('failed_profile'))
+        raise ProvisionError('VPN-трафик с сервера панели не прошёл'+(' ('+name+')' if name else '')+
+                             '. Этап проверки — '+result['stage'])
 
     def run_active(self):
         with self.store.connection() as db:

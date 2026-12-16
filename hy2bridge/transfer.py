@@ -79,6 +79,8 @@ class NodeTransfer(Provisioner):
         if node == 'xray:local':
             raise ProvisionError('Перенос сервера панели выполняется отдельной процедурой')
         managed = db.execute("SELECT * FROM fleet_managed WHERE id=? OR ('xray:'||native_id)=?", (node, node)).fetchone()
+        from .transport_profiles import load
+        spec=load(db,job=managed['id']) if managed else None
         observer = db.execute('SELECT * FROM fleet_observers WHERE node=?', (node,)).fetchone()
         source = db.execute('SELECT * FROM fleet_observer_sources WHERE node=?', (node,)).fetchone()
         if node.startswith('xray:') and node[5:].isdigit():
@@ -91,7 +93,9 @@ class NodeTransfer(Provisioner):
                 raise ProvisionError(str(error)) from None
             host_ids = scope['host_ids']
             hosts = [dict(row) for row in db.execute('SELECT * FROM hosts WHERE id IN (' + ','.join('?' for _ in host_ids) + ') ORDER BY id', host_ids)]
-            if not hosts:
+            if spec and (not self.recovery or hosts):
+                raise ProvisionError('Для переноса профилей нужен комплект новой ноды без посторонних адресов подписки')
+            if not hosts and not spec:
                 raise ProvisionError('Сначала свяжите адреса подписок с исходной нодой в её настройках')
             template = self.settings.get('vless_template', {})
             if not self.recovery and any(host['inbound_tag'] != template.get('inbound_tag') for host in hosts):
@@ -102,6 +106,8 @@ class NodeTransfer(Provisioner):
                 config=recovered.get('config') or dict(self.probe.xray.config)
                 fallback={value['tag']:value['port'] for value in config.get('inbounds',[])}
             endpoints = {(host['address'].split(',')[0].strip(), host['port'] or fallback.get(host['inbound_tag'])) for host in hosts}
+            if spec:
+                endpoints.add((managed['domain'],managed['port']))
             if not self.recovery and len(endpoints) != 1:
                 raise ProvisionError('Нода использует несколько адресов или портов. Требуется профиль восстановления всех адресов')
             domain, port = sorted(endpoints)[0]
@@ -133,6 +139,10 @@ class NodeTransfer(Provisioner):
                 'observer_source': dict(source) if source else None, 'hosts': hosts,
                 'name': managed['name'] if managed else identity['name'],
                 'protocol': protocol, 'domain': domain, 'vpn_port': port}
+        if spec:
+            result['transport_profiles']=list(spec.modes)
+            result['masque_port']=spec.masque_port
+            result['transport_source']=spec.source
         if native and db.execute("SELECT 1 FROM sqlite_master WHERE name='fleet_native_trust'").fetchone():
             result['management_trust']=NativeTrust.snapshot(db,node)
             if self.recovery:
@@ -159,6 +169,9 @@ class NodeTransfer(Provisioner):
             for outside,inside,protocol in vpn.get('publish',[[source['vpn_port'],24443,'udp']]):
                 stream=inbounds.get(inside,{}).get('streamSettings',{})
                 title=('VLESS '+stream.get('network','').upper()+' '+stream.get('security','').upper()).strip() if source['protocol']=='vless' else 'Hysteria2'
+                if source.get('transport_profiles'):
+                    from .transport_profiles import MASQUE_PORT
+                    title='MASQUE' if inside==MASQUE_PORT else 'VLESS XHTTP'
                 services.append(title+' · '+str(outside)+'/'+protocol.upper())
             for proxy in profile['proxies'].values():
                 services.extend(('HTTP' if inside==3128 else 'HTTPS')+'-прокси · '+str(outside)+'/TCP' for outside,inside in proxy['publish'])
@@ -184,6 +197,11 @@ class NodeTransfer(Provisioner):
         data['_source'] = source
         for key in ['name', 'protocol', 'domain', 'vpn_port']:
             data[key] = source[key]
+        if source.get('transport_profiles'):
+            from .transport_profiles import available
+            if not available(self.settings) or self.settings['vless_template']['inbound_tag']!=source['transport_source']:
+                raise ProvisionError('Проверьте профиль транспорта и исходный вход VLESS на панели')
+            data['masque_port']=source['masque_port']
         super().validate(data)
         if (data.get('address') or data['host']) == source['identity']['address']:
             raise ProvisionError('Для переноса требуется другой сервер. Текущая нода на месте не переустанавливается')
@@ -225,7 +243,17 @@ class NodeTransfer(Provisioner):
         with self.store.connection() as db:
             source=self.snapshot(node,db)
         profile=self.recovery.load(node)
-        if source['protocol']=='vless':
+        if source.get('transport_profiles'):
+            from .transport_profiles import Profiles
+            vpn=profile.get('vpn') or {}
+            spec=Profiles(source['managed']['id'],source['transport_source'],tuple(source['transport_profiles']),
+                          source['vpn_port'],source['masque_port'])
+            if (vpn.get('transport_profiles')!=source['transport_profiles'] or
+                    vpn.get('masque_port')!=source['masque_port'] or not vpn.get('certificate')
+                    or not vpn.get('certificate_key') or not vpn.get('config') or
+                    [tuple(p) for p in vpn.get('publish',[])]!=spec.publish()):
+                raise ProvisionError('Комплект восстановления не содержит всех профилей транспорта этой ноды')
+        elif source['protocol']=='vless':
             from .recovery import vless_profile
             saved=(profile.get('vpn') or {}).get('config')
             config=saved or dict(self.probe.xray.config)
@@ -275,7 +303,13 @@ class NodeTransfer(Provisioner):
         return plan
 
     def configuration(self, job, data, token):
-        config = super().configuration(job, data, token)
+        source=data.get('_source',{})
+        if source.get('transport_profiles'):
+            scoped=dict(data,transport_profiles=source['transport_profiles'],masque_port=source['masque_port'])
+            scoped['_transport_identity']=source['managed']['id']
+            config=super().configuration(job,scoped,token)
+        else:
+            config = super().configuration(job, data, token)
         if data['protocol'] == 'hysteria2':
             agent = json.loads(config['files']['agent.json'])
             agent['panel_url'] = self.settings['panel_url'].rstrip('/') + '/api/hy2/nodes/' + data['move_node']
@@ -283,10 +317,11 @@ class NodeTransfer(Provisioner):
         if self.recovery:
             vpn=data['_profile']['vpn']
             if data['protocol']=='vless':
-                config['files']['node-profile.json']=json.dumps(vpn['config'])
+                if not source.get('transport_profiles'):
+                    config['files']['node-profile.json']=json.dumps(vpn['config'])
+                    config['env']['RIME_NODE_PROFILE']='/state/node-profile.json'
                 config['publish']=[tuple(value) for value in vpn['publish']]+config['publish'][-2:]
                 config['env']['INBOUNDS']=','.join(value['tag'] for value in vpn['config']['inbounds'])
-                config['env']['RIME_NODE_PROFILE']='/state/node-profile.json'
                 if vpn.get('management_tls'):
                     config['files']['node-cert.pem']=vpn['management_tls']['certificate']
                     config['files']['node-key.pem']=vpn['management_tls']['key']
@@ -303,6 +338,9 @@ class NodeTransfer(Provisioner):
         return config
 
     def observer_configuration(self, job, data, token, registration):
+        if data.get('_source',{}).get('transport_profiles'):
+            scoped=dict(data,transport_profiles=data['_source']['transport_profiles'])
+            return super().observer_configuration(job,scoped,token,registration)
         configuration = super().observer_configuration(job, data, token, registration)
         if self.recovery and data['protocol'] == 'vless':
             ports = [inside for outside, inside, protocol in data['_profile']['vpn']['publish']
@@ -496,7 +534,10 @@ class NodeTransfer(Provisioner):
     @staticmethod
     def write_managed(db, value):
         columns = ['id', 'protocol', 'token_hash', 'name', 'domain', 'port', 'active', 'native_id', 'host_id']
-        db.execute('INSERT OR REPLACE INTO fleet_managed(' + ','.join(columns) + ') VALUES(' + ','.join('?' for _ in columns) + ')', [value[key] for key in columns])
+        # REPLACE deletes the old parent, cascading to its transport profiles.
+        db.execute('INSERT INTO fleet_managed(' + ','.join(columns) + ') VALUES(' +
+                   ','.join('?' for _ in columns) + ') ON CONFLICT(id) DO UPDATE SET ' +
+                   ','.join(key+'=excluded.'+key for key in columns[1:]), [value[key] for key in columns])
 
     def reconnect(self, native_id):
         from app import xray

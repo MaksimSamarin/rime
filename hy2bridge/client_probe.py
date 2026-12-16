@@ -19,8 +19,10 @@ import urllib.request
 LOG=logging.getLogger('rime.client_probe')
 
 
-def xray_probe_binary(settings):
+def xray_probe_binary(settings,target=None):
     """Use explicit probe settings, then the packaged compatibility client."""
+    if target and target.get('transport_profiles'):
+        return settings.get('transport_probe_binary') or '/opt/rime-transports/xray'
     for key in ('client_probe_xray_binary', 'xray_binary'):
         if settings.get(key):
             return settings[key]
@@ -40,9 +42,12 @@ def exact(sock, size):
 def probe(target, settings, port):
     if target.get('variants'):
         started=time.monotonic()
-        for config in target['variants']:
+        for index,config in enumerate(target['variants']):
             result=probe({**target,'config':config,'variants':[]},settings,port)
-            if not result['passed']:return result
+            if not result['passed']:
+                modes=target.get('transport_profiles',[])
+                if index<len(modes):result['failed_profile']=modes[index]
+                return result
         result['latency_ms']=round((time.monotonic()-started)*1000,2)
         return result
     started=time.monotonic();stage='configuration';address=target.get('expected_ip','127.0.0.1')
@@ -58,7 +63,16 @@ def probe(target, settings, port):
             cfg['server']=address+':'+cfg['server'].rsplit(':',1)[1]
             cfg['socks5']={'listen':'127.0.0.1:'+str(port)}
         else:
-            cfg['outbounds'][0]['settings']['vnext'][0]['address']=address
+            outbound=cfg['outbounds'][0]
+            if outbound.get('protocol')=='masque':
+                outbound['settings']['address']=address
+            else:
+                outbound['settings']['vnext'][0]['address']=address
+            split=outbound.get('streamSettings',{}).get('xhttpSettings',{}).get('extra',{}).get('downloadSettings')
+            if split and target.get('transport_profiles'):
+                if split.get('address')!=hostname:
+                    raise ValueError('Split route differs from verified host')
+                split['address']=address
             cfg['inbounds'][0]['port']=port
         binary=settings['hysteria_binary'] if kind=='hy2' else xray_probe_binary(settings)
         if not os.access(binary,os.X_OK):

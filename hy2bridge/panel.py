@@ -113,6 +113,8 @@ class ProvisionRequest(SSHAddress):
     name: str=Field(min_length=1,max_length=256)
     protocol: Literal['hysteria2','vless']
     vpn_port: Annotated[StrictInt,Field(ge=1,le=65535)]
+    transport_profiles: list[Literal['xhttp-h2','xhttp-h3','xhttp-split','masque-h2','masque-h3']] = Field(default_factory=list,max_length=5)
+    masque_port: Annotated[StrictInt,Field(ge=1,le=65535)] = 8443
     username: str=Field(min_length=1,max_length=64)
     private_key: str=Field(default='',max_length=16384)
     password: str=Field(default='',max_length=1024)
@@ -124,6 +126,8 @@ class ProvisionRequest(SSHAddress):
 
     @model_validator(mode='after')
     def node_name_length(self):
+        if self.transport_profiles and (self.move_node or self.protocol != 'vless'):
+            raise ValueError('Профили транспорта доступны при создании новой ноды Xray')
         if not self.move_node and len(self.name)>64:
             raise ValueError('Название новой ноды не длиннее 64 символов')
         return self
@@ -374,6 +378,13 @@ def install(app):
             certificates={template['certificate_path'].lstrip('/'):configuration['files']['cert.pem'],
                           template['key_path'].lstrip('/'):configuration['files']['key.pem']}
             vpn=vless_profile(dict(xray.config),[{'inbound_tag':template['inbound_tag'],'port':data['vpn_port']}],certificates)
+            if data.get('transport_profiles'):
+                from .transport_profiles import Profiles
+                spec=Profiles.make(job,data,provision_settings)
+                source=next(i for i in vpn['config']['inbounds'] if i['tag']==spec.source)
+                vpn['config']['inbounds']=spec.inbound_config(source)
+                vpn.update(transport_profiles=list(spec.modes),masque_port=spec.masque_port,
+                           publish=spec.publish(),certificate=data['certificate'],certificate_key=data['certificate_key'])
         else:
             vpn={'protocol':'hysteria2','config':json.loads(configuration['files']['hysteria.json']),
                  'certificate':configuration['files']['cert.pem'],'certificate_key':configuration['files']['key.pem']}

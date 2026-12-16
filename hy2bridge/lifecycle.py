@@ -44,7 +44,9 @@ class Lifecycle:
         if self.exists(db,'fleet_managed'):
             if any(item['host_id'] in hosts and item['id'] not in aliases for item in db.execute('SELECT id,host_id FROM fleet_managed').fetchall()):
                 raise DeleteConflict('Подписочный адрес используется другой нодой; сначала разделите привязки')
-        if native_id is not None and not hosts:
+        from .transport_profiles import load
+        profiled=any(load(db,job=item['id']) is not None for item in managed)
+        if native_id is not None and not hosts and not profiled:
             raise DeleteConflict('Сначала свяжите адреса подписок с этой нодой; безопасно определить их автоматически не удалось')
         external=[]
         if self.exists(db,'fleet_external_links'):

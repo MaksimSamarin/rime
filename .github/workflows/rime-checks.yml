@@ -1,7 +1,7 @@
 name: Rime checks
 on:
   push:
-    branches: ['feat/**', 'rime/**']
+    branches: ['feat/**', 'feature/**', 'rime/**']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -41,6 +41,23 @@ jobs:
             --mount "type=bind,src=$PWD/tests,dst=/code/tests,readonly" \
             --mount "type=bind,src=$PWD/.github,dst=/code/.github,readonly" \
             --entrypoint python rime:check -m unittest discover -s /code/tests -p 'test_*.py' -q
+      - name: Check multi-profile subscriptions and transport payloads
+        run: |
+          docker build --target node-source --tag rime-node:check .
+          runtime=$(docker create rime-node:check)
+          docker cp "$runtime:/opt/rime-transports/caddy" "$RUNNER_TEMP/caddy"
+          docker rm "$runtime"
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,mode=1777 --tmpfs /state:rw \
+            --cap-drop ALL --security-opt no-new-privileges \
+            -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/suite \
+            -v "$PWD/tests:/tests:ro" -v "$PWD/hy2bridge:/suite/hy2bridge:ro" \
+            --entrypoint python rime-node:check /tests/profile_native.py
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,mode=1777 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/code -e LAB_SUITE_ROOT=/tmp \
+            -v "$RUNNER_TEMP/caddy:/opt/rime-transports/caddy:ro" \
+            -v "$PWD/tests:/tests:ro" --entrypoint sh rime:check -ec \
+            'python /tests/profile_subscription.py && python /tests/profile_traffic.py'
       - name: Start an isolated fresh database
         run: docker run -d --name rime-ci --network none -e SQLALCHEMY_DATABASE_URL=sqlite:////tmp/rime.db rime:check
       - name: Check migrations, console redirects and subscription icons

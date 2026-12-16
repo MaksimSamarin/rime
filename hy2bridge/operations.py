@@ -201,6 +201,10 @@ class Operations:
                 # the entire network round trip (including remote timeouts).
                 native_rows=db.execute('SELECT id,name,address,status,message,xray_version,last_status_change FROM nodes ORDER BY name').fetchall()
                 native_health={r['node']:dict(r) for r in db.execute("SELECT * FROM fleet_health WHERE node LIKE 'xray:%'").fetchall()}
+                profiles={}
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='fleet_transport_profiles'").fetchone():
+                    profiles={item['native_id']:json.loads(item['spec']) for item in db.execute(
+                        'SELECT m.native_id,t.spec FROM fleet_managed m JOIN fleet_transport_profiles t ON t.job=m.id')}
                 for row in native_rows:
                     live=self.native_probe(row['id'])
                     node='xray:'+str(row['id']);health=native_health.get(node)
@@ -218,6 +222,9 @@ class Operations:
                         'address':row['address'],'state':state,
                         'seen_at':seen,'age_seconds':round(now-seen,1) if seen is not None else None,'metrics':data,
                         'status_source':'marzban','native_status':row['status'],'outage_since':row['last_status_change']})
+                    if row['id'] in profiles:
+                        spec=profiles[row['id']]
+                        result[-1].update(transport_profiles=spec['modes'],masque_port=spec['masque_port'])
             if self.local_probe:
                 result.append(self.local_probe())
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='fleet_node_labels'").fetchone():

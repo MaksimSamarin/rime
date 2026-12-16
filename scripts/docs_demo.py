@@ -377,6 +377,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(operation_demo(self.server,path.rsplit('/',1)[-1],now))
         if path.endswith('/delete/options'):
             return self.send({'node':'eu-west','host':'node.example.com','ssh_port':22,'username':'root','fingerprint':'SHA256:'+'a'*43,'http_port':3128,'https_port':8443})
+        if path=='/api/fleet/provision/options':
+            return self.send({'enabled':True,'automatic_tls':True,'payload_check':True,
+                              'protocols':{'vless':True,'hysteria2':True},
+                              'transport_profiles':dict.fromkeys(
+                                  ('xhttp-h2','xhttp-h3','xhttp-split','masque-h2','masque-h3'),True)})
         if path=='/api/fleet/proxy/options':return self.send({'enabled':True,'automatic_tls':True})
         if path.endswith('/connection') and '/proxy/' in path:
             services=proxy_demo(self.server,'eu-west')

@@ -514,7 +514,7 @@ class Relays:
         from .client_probe import probe, xray_probe_binary
         targets=self.transfer.probe.transfer_targets(source,profile,{'address':origin})
         if required and not targets:raise ProvisionError('Нет клиентских конфигураций для проверки VPN')
-        vpn={service['origin_port']:service for service in services if service['kind']=='vpn'}
+        vpn={(service['origin_port'],service.get('protocol')):service for service in services if service['kind']=='vpn'}
         results=[]
         vpn_results=[]
         proxy_results=[]
@@ -524,20 +524,35 @@ class Relays:
                 'public_port':service['public_port'],'passed':result['passed'],'stage':result.get('stage')})
         for target in targets:
             config=target['config']
-            port=int(config['server'].rsplit(':',1)[1]) if config.get('_kind')=='hy2' else config['outbounds'][0]['settings']['vnext'][0]['port']
-            service=vpn.get(port)
+            download_service=None
+            if config.get('_kind')=='hy2':
+                port,net=int(config['server'].rsplit(':',1)[1]),'udp'
+            else:
+                outgoing=config['outbounds'][0]
+                settings=outgoing['settings']
+                port=(settings if outgoing.get('protocol')=='masque' else settings['vnext'][0])['port']
+                stream=outgoing.get('streamSettings',{})
+                net='udp' if (stream.get('network') in ('kcp','quic') or
+                              stream.get('tlsSettings',{}).get('alpn')==['h3']) else 'tcp'
+                if target.get('transport_profiles')==['xhttp-split']:
+                    download_service=vpn.get((port,'tcp'))
+                    if not download_service:raise ProvisionError('Для XHTTP Split отсутствует вход HTTP/2')
+            service=vpn.get((port,net))
+            if not service and not target.get('transport_profiles'):
+                service=vpn.get((port,None))
             if service is None:raise ProvisionError('Туннель не содержит один из сохранённых VPN-входов')
-            config=outbound(config,service,entry['address'])
+            config=outbound(config,service,entry['address'],download_service)
             with socket.socket() as listener:
                 listener.bind(('127.0.0.1',0))
                 local_port=listener.getsockname()[1]
             result=probe({**target,'config':config,'resolved_ip':entry['address'],'expected_egress_ip':origin},
                 {**self.settings.get('relay_probe',{}),'direct_targets':[entry['address']],
-                 'xray_binary':xray_probe_binary(self.settings),
+                 'xray_binary':xray_probe_binary(self.settings,target),
                  'hysteria_binary':self.settings.get('hysteria_binary','')},local_port)
             known=result['stage'] not in ['configuration','route']
             vpn_results.append(result['passed'] if known else None)
             record(service,result)
+            if download_service:record(download_service,result)
             if required and not result['passed']:raise ProvisionError('Трафик через входной сервер не прошёл. Этап '+result['stage'])
         from .proxy_probe import probe as proxy_probe
         for proxy_id in {service['proxy'] for service in services if service['kind']=='proxy'}:

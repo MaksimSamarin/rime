@@ -343,6 +343,14 @@ def main(c):
         args+=['--user',f'{os.getuid()}:{os.getgid()}','-e','PYTHONPATH=/state',image,
                'python','-m','hy2bridge.supervisor','--node-config','/state/agent.json',
                '--hysteria','/state/hysteria-fleet','--hysteria-config','/state/hysteria.json']
+    elif c.get('transport_runtime'):
+        metadata=json.loads(run(['docker','image','inspect',image]))[0]
+        labels=metadata.get('Config',{}).get('Labels') or {}
+        if (labels.get('org.rime.transports.version')!='26.11.9'
+                or labels.get('org.rime.management.auth')!='controller-mtls-v1'):
+            raise RemoteError('transport_image_required')
+        args+=['--user',f'{os.getuid()}:{os.getgid()}','--entrypoint','python',
+               image,'/opt/rime-node-build/transport_entry.py']
     else:args+=['--user',f'{os.getuid()}:{os.getgid()}',image]
     if not c.get('lab_network') and not all(check['passed'] for check in port_checks([(outside,proto) for outside,inside,proto in c['publish']])):
         raise RemoteError('port_conflict')
