@@ -59,12 +59,16 @@ function setup(respond) {
     constructor() { this.values=Object.entries(fields).filter(([,field])=>!field.disabled).map(([name,field])=>[name,field.value]); }
     [Symbol.iterator]() { return this.values[Symbol.iterator](); }
   }
-  const document = {getElementById:get, addEventListener(){}, readyState:'loading'};
+  const document = {getElementById:get, createElement:()=>new Element(), addEventListener(){}, readyState:'loading'};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../hy2bridge/web/entry-provision.js'),'utf8'),{window,document});
+  let entryChooser;
+  const create = window.RimeEntryProvision.create;
+  window.RimeEntryProvision.create = (...args) => (entryChooser = create(...args));
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../hy2bridge/web/app.js'),'utf8'), {
     window,document,FormData,Node:Element,URL,URLSearchParams,Intl,Date,
     location:{hash:'#deploy'},setTimeout:()=>1,clearTimeout(){},fetch(){throw new Error('External request');}
   });
-  return {get, fields, calls, state:window.Rime.state, prepareTransfer:window.Rime.prepareTransfer,
+  return {get, fields, calls, entryChooser, state:window.Rime.state, prepareTransfer:window.Rime.prepareTransfer,
     mode:async value=>{get('deploy-auth-method').value=value;await get('deploy-auth-method').fire('change');},
     scan:()=>form.fire('submit',{submitter:get('preflight')}),
     verify:async()=>{get('trust-host').checked=true;await get('trust-host').fire('change');await get('verify-host').fire('click');}
@@ -152,4 +156,40 @@ test('transfer locks the original endpoint and submits its identity through the 
   assert.equal(payload.move_node,'xray:5');assert.equal(payload.protocol,'vless');assert.equal(payload.domain,'original.example');
   await h.get('job-new').fire('click');
   assert.equal(h.fields.move_node.value,'');assert.equal(h.fields.protocol.disabled,false);assert.equal(h.fields.domain.readOnly,false);
+});
+
+const entrySettings = {
+  enabled:true, protocols:{vless:true,hysteria2:true}, automatic_tls:true,
+  entries:[{id:'a'.repeat(32), name:'Edge', domain:'edge.example.org', username:'operator'}]
+};
+
+test('a routed scan sends only entry access and invalidates trust on route change',async()=>{
+  const ui=setup(url=>url.endsWith('/options')?entrySettings:undefined);
+  await ui.entryChooser.load();
+  const selector=ui.get('deploy-entry');
+  selector.value=entrySettings.entries[0].id;
+  await selector.fire('change');
+  ui.fields.password.value='exit-fixture';
+  ui.get('entry-password').value='entry-fixture';
+  await ui.scan();
+  const request=ui.calls.at(-1).json;
+  assert.equal(request.entry_id,selector.value);
+  assert.equal(request.entry_password,'entry-fixture');
+  assert.equal(request.password,undefined);
+  assert.equal(ui.state.draft.password,'exit-fixture');
+  selector.value='';
+  await selector.fire('change');
+  assert.equal(ui.state.draft,null);
+  assert.equal(ui.get('entry-password').value,'');
+  assert.equal(ui.get('entry-access').hidden,true);
+  await ui.scan();
+  assert.equal(ui.calls.at(-1).json.entry_id,undefined);
+});
+
+test('unavailable retry entry never silently becomes direct',async()=>{
+  const ui=setup(url=>url.endsWith('/options')?entrySettings:undefined);
+  await ui.entryChooser.load('b'.repeat(32));
+  assert.throws(()=>ui.entryChooser.access(entrySettings),/недоступен/);
+  ui.entryChooser.reset();
+  assert.equal(ui.entryChooser.access(entrySettings),undefined);
 });

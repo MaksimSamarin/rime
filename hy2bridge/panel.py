@@ -104,6 +104,21 @@ class Health(BaseModel):
 class SSHAddress(BaseModel):
     host: str=Field(min_length=1,max_length=253)
     ssh_port: Annotated[StrictInt,Field(ge=1,le=65535)]=22
+    entry_id: str | None=Field(default=None,pattern=r'^[a-f0-9]{32}$')
+    entry_password: str=Field(default='',max_length=1024,repr=False)
+    entry_private_key: str=Field(default='',max_length=16384,repr=False)
+    entry_key_passphrase: str=Field(default='',max_length=1024,repr=False)
+
+    @model_validator(mode='after')
+    def entry_access(self):
+        if self.entry_id:
+            if bool(self.entry_password)==bool(self.entry_private_key.strip()):
+                raise ValueError('Укажите пароль или SSH-ключ входного сервера')
+            if self.entry_key_passphrase and not self.entry_private_key.strip():
+                raise ValueError('Пароль ключа требует SSH-ключ входного сервера')
+        elif self.entry_password or self.entry_private_key or self.entry_key_passphrase:
+            raise ValueError('Выберите входной сервер для указанных доступов')
+        return self
 
 
 class ProvisionRequest(SSHAddress):
@@ -126,6 +141,8 @@ class ProvisionRequest(SSHAddress):
 
     @model_validator(mode='after')
     def node_name_length(self):
+        if self.move_node and self.entry_id:
+            raise ValueError('Установка через вход доступна только для новой ноды')
         if self.transport_profiles and (self.move_node or self.protocol != 'vless'):
             raise ValueError('Профили транспорта доступны при создании новой ноды Xray')
         if not self.move_node and len(self.name)>64:
@@ -411,6 +428,7 @@ def install(app):
         from .relay_api import install as install_relays
         from . import relay_routes
         relay_routes.current=Relays(provision,transfer,proxies)
+        provision.relays=relay_routes.current
         operations.relays=relay_routes.current
         proxies.relays=relay_routes.current
         proxies.deletion.relays=relay_routes.current
@@ -456,6 +474,8 @@ def install(app):
 
     @app.post('/api/fleet/provision/host-key',tags=['Fleet'])
     def host_key(data:SSHAddress,admin:Admin=Depends(Admin.check_sudo_admin)):
+        if data.entry_id:
+            return provision_call(provision.scan,data.host,data.ssh_port,data.model_dump())
         return provision_call(provision.scan,data.host,data.ssh_port)
 
     @app.post('/api/fleet/provision/preflight',tags=['Fleet'])

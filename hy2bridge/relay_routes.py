@@ -25,6 +25,10 @@ def management(node, address, port, api_port):
     api = mapping.get(('management', api_port, 'tcp'))
     if service and api:
         return service['address'], service['public_port'], api['public_port']
+    if hasattr(current,'pending_management'):
+        pending = current.pending_management(node,address,port,api_port)
+        if pending:
+            return pending
     return address, port, api_port
 
 

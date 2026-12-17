@@ -193,6 +193,9 @@ class ProvisionProbe:
 
     def run(self, job, data, attempts=3, follow_dns=False):
         target = self.active_target(job, data) if follow_dns else self.target(job, data)
+        if data.get('_route'):
+            with self.lock:
+                return data['_route'].verify(target)
         settings = {'direct_targets': [target['expected_ip']],
                     'xray_binary': xray_probe_binary(self.settings,target),
                     'hysteria_binary': self.settings.get('hysteria_binary', '')}

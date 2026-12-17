@@ -11,13 +11,14 @@
   <link rel="stylesheet" href="/fleet/assets/progress.css?v=release-030-1">
   <script src="/fleet/assets/monitoring.js?v=session-20261026-1" defer></script>
   <script src="/fleet/assets/transports.js?v=1" defer></script>
-  <script src="/fleet/assets/app.js?v=transports-1" defer></script>
+  <script src="/fleet/assets/entry-provision.js?v=1" defer></script>
+  <script src="/fleet/assets/app.js?v=entry-1" defer></script>
   <script src="/fleet/assets/proxy.js?v=session-20261026-1" defer></script>
   <script src="/fleet/assets/proxy-delete.js?v=release-030-1" defer></script>
   <script src="/fleet/assets/relays.js?v=release-030-1" defer></script>
   <link rel="stylesheet" href="/fleet/assets/relays.css?v=release-030-1">
   <script src="/fleet/assets/console.js?v=transports-1" defer></script>
-  <script src="/fleet/assets/help.js?v=transports-1" defer></script>
+  <script src="/fleet/assets/help.js?v=entry-1" defer></script>
   <script src="/fleet/assets/recovery.js?v=full-transfer-20261106-2" defer></script>
   <link rel="stylesheet" href="/fleet/assets/console.css?v=session-20261026-1">
   <link rel="stylesheet" href="/fleet/assets/midnight.css?v=midnight-20261107-3">
@@ -198,7 +199,26 @@
             </div>
             <p id="transport-port-error" class="error" role="alert"></p>
           </div>
-          <div class="form-section"><h2>Доступ по SSH</h2><div class="form-grid">
+          <div class="form-section" id="deploy-route" hidden>
+            <h2>Маршрут установки</h2>
+            <label>Подключение<select id="deploy-entry" aria-controls="entry-access" aria-describedby="entry-info">
+              <option value="">Напрямую</option>
+            </select></label>
+            <p id="entry-info" class="small muted" aria-live="polite"></p>
+            <button type="button" class="secondary" id="entry-retry" hidden>Обновить список входов</button>
+            <div id="entry-access" hidden>
+              <div class="form-grid">
+                <label>Доступ к входному серверу<select id="entry-method">
+                  <option value="password">Пароль</option><option value="key">SSH-ключ</option>
+                </select></label>
+                <label id="entry-pass-field">Пароль входного сервера<input id="entry-password" type="password" autocomplete="off" disabled></label>
+                <label class="wide" id="entry-key-field" hidden>Приватный SSH-ключ входного сервера<textarea id="entry-key" rows="4" autocomplete="off" spellcheck="false" disabled></textarea></label>
+                <label class="wide" id="entry-phrase-field" hidden>Пароль ключа, если задан<input id="entry-phrase" type="password" autocomplete="off" disabled></label>
+              </div>
+              <p class="small muted">Вход нужен для установки и передачи трафика. Новый сервер должен иметь исходящий доступ к панели по HTTPS. Отдельный порт SSH на входе не открывается.</p>
+            </div>
+          </div>
+          <div class="form-section"><h2 id="exit-ssh-title">Доступ по SSH</h2><div class="form-grid">
             <label>Пользователь<input name="username" value="root" required maxlength="64"></label><label>SSH-порт<input name="ssh_port" type="number" min="1" max="65535" value="22" required></label>
             <label class="wide">Способ входа<select id="deploy-auth-method"><option value="password" selected>Пароль</option><option value="key">SSH-ключ</option></select></label>
             <div id="deploy-password-fields" class="wide"><label>Пароль пользователя сервера <span class="small muted">Обязательное поле</span><input name="password" type="password" autocomplete="off" required></label></div>

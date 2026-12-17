@@ -215,19 +215,7 @@ class Relays:
             unique[key] = service
         return list(unique.values())
 
-    def plan_route(self, data):
-        entry = self.entry(data['entry'])
-        if entry['state'] != 'active':
-            raise ProvisionError('Входной сервер требует завершения установки или сверки')
-        if not entry['seen_at'] or time.time()-entry['seen_at'] > 60:
-            raise ProvisionError('Нет свежих ресурсов входного сервера. Дождитесь связи его агента с панелью')
-        with self.store.connection() as database:
-            if database.execute("SELECT 1 FROM fleet_tunnels WHERE node=? AND state<>'deleted'", (data['node'],)).fetchone():
-                raise ProvisionError('Для этой ноды уже создан туннель. Сначала удалите прежний маршрут')
-        source, profile = self.source(data['node'])
-        origin = self.provision.resolve(data.get('origin') or source['identity']['address'],22)[0]
-        if origin == entry['address']:
-            raise ProvisionError('Входной и выходной сервер должны отличаться')
+    def occupied_ports(self, entry):
         control = self.control(entry)
         occupied = set()
         occupied.update((port,protocol) for port,protocol in json.loads(entry['health']).get('listeners',[]))
@@ -242,6 +230,22 @@ class Relays:
                 occupied.update((port,'tcp') for port in proxy if port)
             for row in database.execute('SELECT m.port,m.protocol FROM fleet_managed m LEFT JOIN nodes n ON n.id=m.native_id WHERE n.address=? OR m.domain=?',(entry['address'],entry['domain'])):
                 occupied.add((row['port'],'udp' if row['protocol']=='hysteria2' else 'tcp'))
+        return occupied
+
+    def plan_route(self, data):
+        entry = self.entry(data['entry'])
+        if entry['state'] != 'active':
+            raise ProvisionError('Входной сервер требует завершения установки или сверки')
+        if not entry['seen_at'] or time.time()-entry['seen_at'] > 60:
+            raise ProvisionError('Нет свежих ресурсов входного сервера. Дождитесь связи его агента с панелью')
+        with self.store.connection() as database:
+            if database.execute("SELECT 1 FROM fleet_tunnels WHERE node=? AND state<>'deleted'", (data['node'],)).fetchone():
+                raise ProvisionError('Для этой ноды уже создан туннель. Сначала удалите прежний маршрут')
+        source, profile = self.source(data['node'])
+        origin = self.provision.resolve(data.get('origin') or source['identity']['address'],22)[0]
+        if origin == entry['address']:
+            raise ProvisionError('Входной и выходной сервер должны отличаться')
+        occupied = self.occupied_ports(entry)
         services = allocate_ports(self.services_for(source,profile,data['include_proxies'],data['management'],data.get('ssh_port')),occupied)
         for identity in {service['proxy'] for service in services if service['kind']=='proxy'}:
             with self.store.connection() as database:
@@ -508,11 +512,12 @@ class Relays:
             reason = str(error) if isinstance(error,ProvisionError) else 'Проверка туннеля не завершена'
             self.update(identity,'rolled_back' if restored else 'failed',reason+'. '+('Прежние адреса сохранены' if restored else 'Требуется сверка правил входного сервера'))
 
-    def verify_route(self, source, profile, entry, origin, services, required=True):
+    def verify_route(self, source, profile, entry, origin, services, required=True, *, targets=None):
         from .native_management import ensure_management_sources
         ensure_management_sources(self,source,profile,entry,services)
         from .client_probe import probe, xray_probe_binary
-        targets=self.transfer.probe.transfer_targets(source,profile,{'address':origin})
+        if targets is None:
+            targets=self.transfer.probe.transfer_targets(source,profile,{'address':origin})
         if required and not targets:raise ProvisionError('Нет клиентских конфигураций для проверки VPN')
         vpn={(service['origin_port'],service.get('protocol')):service for service in services if service['kind']=='vpn'}
         results=[]
@@ -597,6 +602,10 @@ class Relays:
                 'management_passed':management['management_passed'],
                 'origin':'Сервер панели → '+entry['name'],'target_ip':entry['address'],'egress_ip':origin,
                 'checked_at':time.time(),'checks':len(results),'services':results}
+
+    def pending_management(self, node, address, port, api_port):
+        from .entry_provision import pending_management
+        return pending_management(self,node,address,port,api_port)
 
     def endpoint_map(self, node):
         with self.store.connection() as database:

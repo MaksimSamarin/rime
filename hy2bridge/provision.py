@@ -1,5 +1,6 @@
 """Pinned SSH provisioning with expiring in-memory credentials and audited jobs."""
 import base64
+from contextlib import contextmanager
 from datetime import datetime,timezone
 import hashlib
 import io
@@ -83,7 +84,9 @@ class Provisioner:
                 for row in pending:
                     node='xray:'+str(row['native_id']) if row['native_id'] is not None else row['id']
                     observed=db.execute("SELECT data FROM fleet_client_probes WHERE node=? AND probe='panel-managed'",(node,)).fetchone()
-                    if observed and json.loads(observed['data']).get('passed') is True:
+                    routed = 'fleet_tunnels' in tables and db.execute(
+                        "SELECT 1 FROM fleet_tunnels WHERE id=? AND node=? AND state='active'",(row['id'],node)).fetchone()
+                    if routed or (observed and json.loads(observed['data']).get('passed') is True):
                         db.execute("UPDATE fleet_jobs SET state='succeeded',message='Нода опубликована до перезапуска. Текущее состояние доступно в её карточке' WHERE id=?",(row['id'],))
             db.execute("UPDATE fleet_jobs SET state='failed',message='Панель перезапущена; требуется сверка контейнера и регистрации' WHERE state='running'")
 
@@ -116,6 +119,7 @@ class Provisioner:
     def fingerprint(key):return 'SHA256:'+base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip('=')
 
     def options(self):
+        from .entry_provision import available_entries
         from .transport_profiles import PROFILES, available
         enabled=available(self.settings) and bool(self.verify)
         automatic_tls=all(Path(self.settings.get(key,'/nonexistent')).is_file()
@@ -125,26 +129,41 @@ class Provisioner:
                 'protocols':{'vless':bool(self.settings.get('vless_template')),
                              'hysteria2':Path(self.settings.get('hy2_bundle','/nonexistent')).is_file()},
                 'transport_profiles':dict.fromkeys(PROFILES,enabled),
-                'payload_check':bool(self.verify)}
+                'payload_check':bool(self.verify),
+                'entries':available_entries(getattr(self,'relays',None)) if self.verify else []}
 
-    def scan(self,host,port):
+    def scan(self,host,port,via=None):
         import paramiko
         address=self.resolve(host,port)[0]
         try:
-            with socket.create_connection((address,port),timeout=8) as sock:
+            from .entry_provision import jump
+            with (jump(self,via,address,port) if via else socket.create_connection((address,port),timeout=8)) as sock:
                 with paramiko.Transport(sock) as transport:
                     transport.start_client(timeout=8)
                     return {'fingerprint':self.fingerprint(transport.get_remote_server_key()),'address':address}
-        except (OSError,paramiko.SSHException):
+        except (OSError,EOFError,paramiko.SSHException):
+            if via:raise ProvisionError('Выходной сервер не ответил на проверку SSH через выбранный вход') from None
             raise ProvisionError('SSH не отвечает с сервера панели. Проверьте прямой доступ и SSH-порт') from None
 
     def connect(self,data):
-        import paramiko
         addresses=self.resolve(data['host'],data['ssh_port'])
         address=data.get('address') or addresses[0]
         if address not in addresses:
             raise ProvisionError('Адрес сервера изменился; повторите проверку SSH-ключа')
         data['address']=address
+        if data.get('entry_id'):
+            return self._via_entry(data,address)
+        return self._ssh_client(data,address)
+
+    @contextmanager
+    def _via_entry(self,data,address):
+        from .entry_provision import jump
+        with jump(self,data,address,data['ssh_port']) as channel:
+            with self._ssh_client(data,address,channel) as client:
+                yield client
+
+    def _ssh_client(self,data,address,sock=None):
+        import paramiko
         expected=data['fingerprint'];fingerprint=self.fingerprint
         class Pin(paramiko.MissingHostKeyPolicy):
             def missing_host_key(self,client,hostname,key):
@@ -159,7 +178,7 @@ class Provisioner:
         try:
             client.connect(address,port=data['ssh_port'],username=data['username'],pkey=key,
                 password=data.get('password') if key is None else None,timeout=8,auth_timeout=8,banner_timeout=8,
-                allow_agent=False,look_for_keys=False)
+                allow_agent=False,look_for_keys=False,sock=sock)
             client.get_transport().set_keepalive(10)
             return client
         except ProvisionError:
@@ -207,6 +226,11 @@ class Provisioner:
 
     def validate(self,d):
         self.target(d['host'],d['ssh_port'])
+        if d.get('entry_id'):
+            if d.get('move_node') or not d.get('address'):
+                raise ProvisionError('Проверьте SSH-ключ новой ноды через выбранный вход')
+            from .entry_provision import selected
+            selected(self,d['entry_id'],d['address'])
         if d.get('transport_profiles'):
             from .transport_profiles import Profiles, available
             if d.get('move_node') or d['protocol']!='vless':
@@ -268,6 +292,9 @@ class Provisioner:
         self.validate(d);job=secrets.token_hex(16)
         cleanup=self.cleanup_context(d) if d.get('cleanup_job') else None
         ports=self.required_ports(d)
+        if d.get('entry_id'):
+            from .entry_provision import EntryDeployment
+            d['_route']=EntryDeployment(self,d,job,ports)
         from .bootstrap import inspect
         with self.connect(d) as client:
             runtime=inspect(client,ports)
@@ -291,6 +318,8 @@ class Provisioner:
             plan['summary']['Порт']=', '.join(f'{port}/{net}' for port,net in ports[:-2])
             if any(k.startswith('masque-') for k in d['transport_profiles']):
                 plan['summary']['Изоляция клиентов']='В одном пуле MASQUE клиенты могут передавать пакеты друг другу. Используйте его только для доверенных устройств.'
+        if d.get('_route'):
+            plan['summary'].update(d['_route'].summary())
         if cleanup:plan['summary']['Предыдущая попытка']='Остатки установки '+d['cleanup_job']+' будут удалены перед повтором'
         with self.lock:
             for key in list(self.plans):
@@ -331,6 +360,9 @@ class Provisioner:
             raise ProvisionError('Предыдущая попытка не требует очистки')
         if any(context.get(key)!=data.get(key) for key in ['host','ssh_port','username']):
             raise ProvisionError('Для очистки укажите прежний SSH-сервер и пользователя')
+        if context.get('entry_id')!=data.get('entry_id') or (data.get('entry_id') and
+                any(context.get(k)!=data.get(k) for k in ('fingerprint','address'))):
+            raise ProvisionError('Для повтора нужен тот же вход и проверенный выходной сервер')
         with self.store.connection() as db:
             published=db.execute('SELECT active FROM fleet_managed WHERE id=?',(data['cleanup_job'],)).fetchone()
         if published and published['active']:
@@ -367,6 +399,8 @@ class Provisioner:
             self.plans.pop(job)
             self.running.add(target)
         context={key:record['data'].get(key) for key in ['host','address','ssh_port','username','fingerprint','name','protocol','domain','vpn_port','move_node']}
+        if record['data'].get('entry_id'):
+            context['entry_id']=record['data']['entry_id']
         if record['data'].get('transport_profiles'):
             context.update(transport_profiles=record['data']['transport_profiles'],
                            masque_port=record['data'].get('masque_port',8443))
@@ -384,8 +418,11 @@ class Provisioner:
 
     def worker(self,record):
         d=record['data'];job=record['plan']['id'];registered=False;installed=False;transferred=False
+        route=d.get('_route')
         try:
             self.validate(d)
+            if route:
+                route.reserve()
             d['_expected_memory']=record.get('remote',{}).get('mem_total_bytes')
             token=secrets.token_urlsafe(48)
             cfg=self.configuration(job,d,token)
@@ -402,6 +439,9 @@ class Provisioner:
                 if d.get('cleanup_job'):
                     previous=self.cleanup_context(d)
                     self.update(job,'running','Очистка незавершённой предыдущей попытки')
+                    if route:
+                        from .entry_provision import withdraw
+                        withdraw(self.relays,d['cleanup_job'],d['entry_id'])
                     self.remote(client,{'id':d['cleanup_job'],'action':'rollback'})
                     self.unregister(d['cleanup_job'],previous)
                     self.update(d['cleanup_job'],'rolled_back','Очистка предыдущей установки завершена')
@@ -433,34 +473,53 @@ class Provisioner:
                 registration=self.register(job,d,token);registered=True
                 if result.get('management_tls'):registration['management_tls']=result['management_tls']
                 if result.get('management_auth'):registration['management_auth']=result['management_auth']
+                if route:
+                    self.update(job,'running','Подготовка маршрута через выбранный вход')
+                    route.stage(registration)
                 if d['protocol']=='vless':
                     self.update(job,'running','Настройка отдельного сборщика ресурсов')
                     self.remote(client,self.observer_configuration(job,d,token,registration))
+                    if route:
+                        self.update(job,'running','Проверка доступа к управлению через вход')
+                        route.start_native()
                 self.update(job,'running','Ожидание первых свежих CPU, RAM, диска и сетевых метрик')
                 deadline=time.monotonic()+45
                 while time.monotonic()<deadline:
                     if self.ready(job,d):break
                     time.sleep(1)
                 else:raise ProvisionError('Нода не подтвердила готовность или не передала полные свежие метрики')
-                if self.verify:
+                if route:
+                    self.update(job,'running','Проверка VPN и управления через выбранный вход' if route.native else 'Проверка VPN через выбранный вход')
+                    self.capture(job,d,cfg,registration)
+                    self.verify(job,d)
+                elif self.verify:
                     self.update(job,'running','Проверка трафика каждого выбранного профиля' if d.get('transport_profiles')
                                 else 'Проверка настоящего VPN-трафика с сервера панели')
                     self.verify(job,d)
                 # Do not publish new transport links until their recovery snapshot is durable.
-                if d.get('transport_profiles') and getattr(self,'capture',None):
+                if not route and d.get('transport_profiles') and getattr(self,'capture',None):
                     self.capture(job,d,cfg,registration)
                 if self.activate:self.activate(job,d)
-                if not d.get('transport_profiles') and getattr(self,'capture',None):
+                if not route and not d.get('transport_profiles') and getattr(self,'capture',None):
                     self.capture(job,d,cfg,registration)
                 self.update(job,'succeeded','Нода подключена; метрики и VPN-трафик проверены' if self.verify else 'Нода подключена; свежие метрики ресурсов получены и проверены')
         except Exception as exc:
             logging.getLogger('fleet').error('Provision job %s failed (%s): %s',job,type(exc).__name__,str(exc) if isinstance(exc,ProvisionError) else 'details withheld')
+            if route and route.accepted:
+                self.update(job,'succeeded','Нода опубликована через вход. Обновите карточку ноды')
+                return
             if d.get('_transfer_accepted'):
                 logging.getLogger('fleet').error('Accepted transfer %s retained for job reconciliation',job)
                 try:self.update(job,'succeeded','Перенос завершён; подтверждение задачи восстановлено')
                 except Exception:logging.getLogger('fleet').error('Transfer %s job confirmation remains pending',job)
                 return
             rollback=True
+            if route and route.staged:
+                try:
+                    from .entry_provision import withdraw
+                    withdraw(self.relays,job,d['entry_id'])
+                except Exception:
+                    rollback=False
             if installed:
                 try:self.unregister(job,d)
                 except Exception:rollback=False
@@ -475,6 +534,7 @@ class Provisioner:
                         'Установка не завершена; требуется проверить сервер и регистрацию ноды')
             self.update(job,'rolled_back' if cleaned else 'failed',reason)
         finally:
+            if route:route.release()
             with self.lock:self.running.discard(d.get('address') or d.get('host'))
             d.clear()
             lease = record.pop('_operation_lease', None)

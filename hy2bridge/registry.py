@@ -127,7 +127,17 @@ class Registry:
             if d['protocol']=='vless':
                 t=settings['vless_template']
                 with GetDB() as db:
-                    n=crud.create_node(db,NodeCreate(name='fleet-'+job,address=d.get('_registration_address') or d.get('address') or d['host'],port=t['service_port'],api_port=t['api_port'],add_as_new_host=False))
+                    create=NodeCreate(name='fleet-'+job,address=d.get('_registration_address') or d.get('address') or d['host'],port=t['service_port'],api_port=t['api_port'],add_as_new_host=False)
+                    if d.get('_route'):
+                        # Startup and health collectors must not dial the physical exit.
+                        from app.models.node import NodeStatus
+                        n=DBNode(name=create.name,address=create.address,port=create.port,
+                                 api_port=create.api_port,status=NodeStatus.disabled)
+                        db.add(n)
+                        db.commit()
+                        db.refresh(n)
+                    else:
+                        n=crud.create_node(db,create)
                     native_id=n.id
                 from .native_trust import current
                 if current is None or not d.get('_management_server_certificate'):
@@ -142,7 +152,8 @@ class Registry:
             if d['protocol']=='hysteria2':operations.ensure_node(job,d['name'],address=d.get('address') or d['host'])
             else:
                 operations.observers.register_native('xray:'+str(native_id),token,d['domain'],d['vpn_port'])
-                xray.operations.connect_node(native_id)
+                if not d.get('_route'):
+                    xray.operations.connect_node(native_id)
             return {'node':job if native_id is None else 'xray:'+str(native_id),'native_id':native_id}
 
         def unregister(job,d):
@@ -166,6 +177,11 @@ class Registry:
                 xray.hosts.update()
             with self.store.connection(write=True) as db:
                 aliases=[job]+(['xray:'+str(native_id)] if native_id else [])
+                if d.get('entry_id'):
+                    db.execute('DELETE FROM fleet_transport_profiles WHERE job=?',(job,))
+                    for table in ('fleet_recovery_profiles','fleet_native_trust','fleet_native_management_leases',
+                                  'fleet_native_management_sources','fleet_native_source_refresh'):
+                        db.execute('DELETE FROM '+table+' WHERE node=?',(aliases[-1],))
                 for alias in aliases:
                     if db.execute("SELECT 1 FROM sqlite_master WHERE name='fleet_observers'").fetchone():db.execute('DELETE FROM fleet_observers WHERE node=?',(alias,))
                     if db.execute("SELECT 1 FROM sqlite_master WHERE name='fleet_observer_sources'").fetchone():db.execute('DELETE FROM fleet_observer_sources WHERE node=?',(alias,))
@@ -191,6 +207,7 @@ class Registry:
             return ok
 
         def activate(job,d):
+            route=d.get('_route')
             with self.store.connection() as db:row=db.execute('SELECT * FROM fleet_managed WHERE id=?',(job,)).fetchone()
             if row is None:raise ValueError('Регистрация новой ноды отсутствует')
             node_id=job if d['protocol']=='hysteria2' else 'xray:'+str(row['native_id'])
@@ -201,12 +218,26 @@ class Registry:
                     remark=d['name']+' ['+job+']'
                     host=db.query(DBHost).filter(DBHost.remark==remark,DBHost.address==d['domain'],DBHost.port==d['vpn_port']).one_or_none()
                     if host is None:
-                        crud.add_host(db,t['inbound_tag'],ProxyHost(remark=remark,address=d['domain'],port=d['vpn_port'],sni=d['domain']))
+                        new_host=ProxyHost(remark=remark,address=d['domain'],port=d['vpn_port'],sni=d['domain'])
+                        if route:
+                            inbound=crud.get_or_create_inbound(db,t['inbound_tag'])
+                            # An unrelated cache refresh must not publish a direct address.
+                            db.add(DBHost(inbound=inbound,remark=remark,address=d['domain'],port=d['vpn_port'],
+                                          sni=d['domain'],security=new_host.security,alpn=new_host.alpn,
+                                          fingerprint=new_host.fingerprint,is_disabled=True))
+                            db.commit()
+                        else:
+                            crud.add_host(db,t['inbound_tag'],new_host)
                         host=db.query(DBHost).filter(DBHost.remark==remark,DBHost.address==d['domain'],DBHost.port==d['vpn_port']).one()
                     host_id=host.id
-                xray.hosts.update()
             with self.store.connection(write=True) as db:
+                if route:
+                    route.publish(db)
+                    if host_id is not None:
+                        db.execute('UPDATE hosts SET is_disabled=0 WHERE id=?',(host_id,))
                 db.execute('UPDATE fleet_managed SET active=1,host_id=COALESCE(?,host_id) WHERE id=?',(host_id,job))
                 if host_id is not None:db.execute('INSERT OR REPLACE INTO fleet_host_nodes VALUES(?,?)',(host_id,node_id))
+            if route:route.accepted=True
+            if host_id is not None:xray.hosts.update()
             return True
         return register,unregister,ready,activate

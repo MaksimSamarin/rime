@@ -15,6 +15,38 @@ uses the pinned direct SSH endpoint shown in its plan. It installs an owned
 low-privilege forwarding service and a separate resource/accounting observer.
 Existing VPN and proxy services keep their ports.
 
+## Installing a new exit through an entry
+
+In **Add node**, specify the new server's address and its own TLS domain.
+The domain must resolve to the exit IPv4. Select an existing entry in the
+installation route field. Direct SSH remains the default. Moving an existing
+node still requires direct SSH to the replacement server.
+
+The entry needs fresh telemetry and must permit SSH TCP forwarding to the
+destination. Supply its SSH password or key for this operation, then the new
+server's credentials separately. The panel checks the pinned entry host key
+before authenticating and shows the exit fingerprint for verification before
+sending exit credentials. It uses a direct-tcpip channel inside the SSH
+session for installation, transfers and rollback. The installer does not open
+a public SSH listener. Access credentials expire with the in-memory plan.
+
+Review the TCP and UDP port map first. The entry must reach the exit's
+configured listeners. The exit must still reach the panel over HTTPS for
+telemetry, management source policy and Hysteria2 agent operations. Direct
+availability checks can remain unsuccessful even when routed traffic passes.
+
+For Xray nodes the plan includes both mTLS management services and requires
+the qualified runtime and provision.control_source. Check any entry firewall
+rules for the allocated ports. Existing rules for another exit might use
+different ports. Hysteria2 uses its outbound agent. VPN credentials stay on the
+exit. HTTP proxies and persistent SSH forwarding are outside this initial plan.
+
+Rime checks the selected profiles through the entry and verifies the exit
+address. Once all required checks pass, it publishes the route and node in
+one transaction. If a port becomes busy after planning, check the plan again.
+If cleanup is interrupted, retry with the same entry, exit address and SSH
+identity. An edited forwarding rule requires manual reconciliation.
+
 ## Connecting an exit
 
 Open **Tunnels → Connect node**, or **Tunnelling** in the node card.
