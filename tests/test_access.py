@@ -79,6 +79,23 @@ class AccessTests(unittest.TestCase):
         self.assertEqual(len(self.registry.links('test-uuid')),1)
         self.assertTrue(self.access.host_allowed('alice',12))
 
+    def test_probe_of_hidden_node_stays_scoped_and_never_publishes(self):
+        with self.store.connection(write=True) as db:
+            db.execute("INSERT INTO fleet_host_nodes VALUES(12,'xray:2'),(13,'xray:3')")
+        self.access.set_subscription_visible('xray:2',False)
+        self.assertFalse(access.host_allowed('alice',12))
+        self.assertTrue(access.host_allowed('alice',12,probe_node='xray:2'))
+        self.assertFalse(access.host_allowed('alice',13,probe_node='xray:2'))
+        self.assertFalse(access.host_allowed('alice',12,probe_node='xray:3'))
+        self.assertFalse(access.host_allowed('alice',999,probe_node='xray:2'))
+        self.assertFalse(access.host_allowed('missing',12,probe_node='xray:2'))
+        self.access.save(1,[],['xray:3'])
+        self.assertFalse(access.host_allowed('alice',12,probe_node='xray:2'))
+        self.access.save(1,[],['xray:2'])
+        self.assertTrue(access.host_allowed('alice',12,probe_node='xray:2'))
+        self.assertFalse(access.host_allowed('alice',12))
+        self.assertEqual(self.access.hidden(),{'xray:2'})
+
     def test_tunnelled_direct_probe_event_explains_working_entry(self):
         with self.store.connection(write=True) as db:
             db.execute("INSERT INTO fleet_events(node,code,severity,first_at,last_at,occurrences) VALUES('xray:3','client_unreachable','error',1,2,4)")

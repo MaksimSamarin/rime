@@ -88,13 +88,14 @@ def generate_outline_subscription(
 
 def generate_v2ray_json_subscription(
         proxies: dict, inbounds: dict, extra_data: dict, reverse: bool,
-        hosts=None, inbound_config=None,
+        hosts=None, inbound_config=None, *, probe_node=None,
 ) -> str:
     conf = V2rayJsonConfig()
 
     format_variables = setup_format_variables(extra_data)
     return process_inbounds_and_tags(
-        inbounds, proxies, format_variables, conf=conf, reverse=reverse, hosts=hosts, inbound_config=inbound_config
+        inbounds, proxies, format_variables, conf=conf, reverse=reverse,
+        hosts=hosts, inbound_config=inbound_config, probe_node=probe_node
     )
 
 
@@ -243,8 +244,10 @@ def process_inbounds_and_tags(
             OutlineConfiguration
         ],
         reverse=False,
-        hosts=None, inbound_config=None,
+        hosts=None, inbound_config=None, *, probe_node=None,
 ) -> Union[List, str]:
+    if probe_node is not None and (not probe_node or hosts is None or inbound_config is None):
+        raise ValueError('A probe must select specific hosts and a recovered inbound configuration')
     _inbounds = []
     for protocol, tags in inbounds.items():
         for tag in tags:
@@ -270,7 +273,7 @@ def process_inbounds_and_tags(
             host_inbound = inbound.copy()
             for host in (xray.hosts if hosts is None else hosts).get(tag, []):
                 from hy2bridge.access import host_allowed
-                if not host_allowed(format_variables.get('USERNAME'), host.get('id')):
+                if not host_allowed(format_variables.get('USERNAME'), host.get('id'),probe_node=probe_node):
                     continue
                 if hosts is None:
                     from hy2bridge.relay_routes import host as tunnel_host

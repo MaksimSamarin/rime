@@ -75,12 +75,16 @@ class Access:
             if visible:db.execute('DELETE FROM fleet_subscription_hidden WHERE node=?',(node,))
             else:db.execute('INSERT OR IGNORE INTO fleet_subscription_hidden VALUES(?,?)',(node,time.time()))
 
-    def host_allowed(self, username, host_id):
+    def host_allowed(self, username, host_id, *, probe_node=None):
         with self.store.connection() as db:
             user=db.execute('SELECT id FROM users WHERE username=?',(username,)).fetchone()
             if not user:return False
             node=self.host_node(db,host_id)
-            if node is not None and node in self.hidden(db):return False
+            # An internal probe may only use a host bound to its specific node.
+            # Hiding a subscription never grants or revokes runtime access.
+            if probe_node is not None:
+                if not node or node!=probe_node:return False
+            elif node is not None and node in self.hidden(db):return False
             nodes=self.metadata(user['id'],db)['nodes']
             if nodes is None:return True
             return bool(node and node in nodes)
@@ -115,5 +119,6 @@ def filter_config(config,node):
     return quota_filter(current.filtered_config(config,node) if current else config,node)
 
 
-def host_allowed(username,host_id):
-    return current is None or current.host_allowed(username,host_id)
+def host_allowed(username,host_id,*,probe_node=None):
+    if current is None:return probe_node is None
+    return current.host_allowed(username,host_id,probe_node=probe_node)
