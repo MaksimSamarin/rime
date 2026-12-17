@@ -91,8 +91,9 @@ class Registry:
         def generate(proxies,inbounds,extra_data,reverse):
             return (original(proxies,inbounds,extra_data,reverse)+authorized_links(proxies)
                     +self.transport_links(proxies,inbounds))
-        def generate_json(proxies,inbounds,extra_data,reverse,hosts=None,inbound_config=None):
-            rendered=original_json(proxies,inbounds,extra_data,reverse,hosts=hosts,inbound_config=inbound_config)
+        def generate_json(proxies,inbounds,extra_data,reverse,hosts=None,inbound_config=None,*,probe_node=None):
+            rendered=original_json(proxies,inbounds,extra_data,reverse,hosts=hosts,
+                                   inbound_config=inbound_config,probe_node=probe_node)
             # Recovery probes select a specific host list and must never inherit other nodes.
             if hosts is not None or inbound_config is not None:return rendered
             variants=self.transport_links(proxies,inbounds,as_outbounds=True)

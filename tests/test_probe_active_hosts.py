@@ -25,6 +25,7 @@ class ProbeActiveHostsTests(unittest.TestCase):
         account=types.SimpleNamespace(proxies={},inbounds={'vless':['OLD','NEW','HIDDEN']},model_dump=lambda:{'username':'probe'})
         modules['app.models.user'].UserResponse=types.SimpleNamespace(model_validate=lambda value:account)
         def render(*args,hosts,**kwargs):
+            self.assertEqual(kwargs.get('probe_node'),'xray:3')
             configs=[]
             for group in hosts.values():
                 for host in group:

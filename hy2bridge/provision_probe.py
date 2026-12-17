@@ -76,7 +76,9 @@ class ProvisionProbe:
         granted={tag for tags in account.inbounds.values() for tag in tags}
         if not set(selected)<=granted:
             raise ProvisionError('Проверочная учётная запись не имеет доступа ко всем прежним VLESS-входам')
-        configs=json.loads(generate_v2ray_json_subscription(account.proxies,account.inbounds,account.model_dump(),False,hosts=selected,inbound_config=recovered))
+        configs=json.loads(generate_v2ray_json_subscription(
+            account.proxies,account.inbounds,account.model_dump(),False,
+            hosts=selected,inbound_config=recovered,probe_node=source['node']))
         result=[]
         for config in configs:
             outbound=next((value for value in config.get('outbounds',[]) if value.get('protocol')=='vless'),None)
