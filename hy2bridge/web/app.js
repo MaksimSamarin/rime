@@ -250,6 +250,7 @@
   }
   let deployRequest=0;
   const transportChooser=window.RimeTransports?.create($('deploy-form'),api,invalidateDeployVerification);
+  const entryChooser=window.RimeEntryProvision?.create($('deploy-form'),api,invalidateDeployVerification);
   function invalidateDeployVerification(){
     deployRequest++;state.draft=null;state.plan=null;clearTimeout(state.planTimer);
     $("host-key-card").hidden=true;$("plan-card").hidden=true;$("host-key").textContent="";
@@ -270,6 +271,7 @@
     $("deploy-form").reset();syncDeployAuth();$("deploy-form").hidden=false;$("deploy-error").textContent="";
     const form=$("deploy-form");form.elements.namedItem('move_node').value='';form.elements.namedItem('protocol').disabled=false;
     transportChooser?.reset();
+    entryChooser?.reset();
     $('deploy-tls').open=false;
     for(const option of form.elements.namedItem('protocol').options||[])if(option.value==='vless')option.textContent='VLESS · gRPC + TLS';
     for(const name of ['name','domain','vpn_port'])form.elements.namedItem(name).readOnly=false;
@@ -354,6 +356,7 @@
     $('breadcrumb').textContent=title;
     document.title=title+' · Rime';
     if(selected==='deploy'&&!$('job-done').hidden)resetWizard();
+    if(selected==='deploy' && !state.currentJob && !$('deploy-form').hidden)entryChooser?.load();
     if(state.overview&&selected==='nodes')renderNodes(state.overview.nodes);
     if(state.overview&&selected==='overview')renderOverview(state.overview,overviewTraffic);
     if(selected==='events')renderEvents();
@@ -415,13 +418,15 @@
       if(!options.enabled || !data.transport_profiles && !options.protocols?.[data.protocol])
         throw new Error("Установка выбранного протокола не настроена на панели.");
       if(data.transport_profiles && !transportChooser.revalidate(data,options))return;
+      const entry=entryChooser?.access(options);
+      if(entry)Object.assign(data,entry);
       if((!options.automatic_tls || data.certificate || data.certificate_key) &&
          (!data.certificate?.trim() || !data.certificate_key?.trim())){
         $('deploy-tls').open=true;
         throw new Error("В разделе TLS укажите и сертификат, и его приватный ключ.");
       }
       state.draft=data;
-      const scan=await api("/api/fleet/provision/host-key",{method:"POST",timeoutMs:45000,json:{host:data.host,ssh_port:data.ssh_port}});
+      const scan=await api("/api/fleet/provision/host-key",{method:"POST",timeoutMs:45000,json:{host:data.host,ssh_port:data.ssh_port,...entry}});
       if(request!==deployRequest||state.draft!==data)return;
       data.fingerprint=scan.fingerprint;data.address=scan.address;
       $("host-key").textContent=scan.fingerprint;$("trust-host").checked=false;$("verify-host").disabled=true;
@@ -436,7 +441,7 @@
     try{
       const plan=await api("/api/fleet/provision/preflight",{method:"POST",timeoutMs:90000,json:draft});
       if(request!==deployRequest||state.draft!==draft)return;
-      state.plan=plan;clearTimeout(state.planTimer);state.planTimer=setTimeout(async()=>{if(state.plan?.id===plan.id){const moving=state.draft?.move_node;try{if(moving)await prepareTransfer(moving);else resetWizard();$("deploy-error").textContent="План истёк. Введите доступ и повторите проверку.";}catch(error){resetWizard();showError(error.message);}}},Math.max(0,plan.expires_at*1000-Date.now()));
+      state.plan=plan;clearTimeout(state.planTimer);state.planTimer=setTimeout(async()=>{if(state.plan?.id===plan.id){const moving=state.draft?.move_node;try{if(moving)await prepareTransfer(moving);else {resetWizard();entryChooser?.load();}$("deploy-error").textContent="План истёк. Введите доступ и повторите проверку.";}catch(error){resetWizard();showError(error.message);}}},Math.max(0,plan.expires_at*1000-Date.now()));
       const list=el("dl");
       for(const [key,value] of Object.entries(plan.summary||{})){
         const label=draft.transport_profiles && key==='Протокол' ? 'Профили' :
@@ -479,15 +484,16 @@
     $("deploy-confirm").disabled=true;const id=state.plan.id;
     try{
       const job=await api("/api/fleet/provision/deploy",{method:"POST",json:{plan_id:id}});
+      entryChooser?.reset();
       clearTimeout(state.planTimer);state.plan=null;state.draft=null;$("deploy-form").reset();syncDeployAuth();
       state.currentJob={id:job.id};showJob(job.id);
     }catch(error){
       if(error.status&&error.status<500){showError(error.message);$("deploy-confirm").disabled=false;return;}
       clearTimeout(state.planTimer);state.plan=null;state.draft=null;$("deploy-form").reset();syncDeployAuth();
-      state.currentJob={id};showJob(id);
+      entryChooser?.reset();state.currentJob={id};showJob(id);
     }
   });
-  $("job-new").addEventListener("click",resetWizard);
+  $("job-new").addEventListener("click",()=>{resetWizard();entryChooser?.load();});
   $("job-retry").addEventListener("click",async()=>{
     const previous=state.currentJob;
     try{if(previous.context.move_node)await prepareTransfer(previous.context.move_node);else resetWizard();}
@@ -497,6 +503,7 @@
       if(field&&previous.context[key]!=null)field.value=previous.context[key];
     }
     transportChooser?.restore(previous.context);
+    if(!previous.context.move_node)entryChooser?.load(previous.context.entry_id);
     if(previous.state==="failed")$("deploy-form").elements.namedItem("cleanup_job").value=previous.id;
     $("deploy-error").textContent="Введите SSH-пароль или ключ заново. Перед установкой панель проверит остатки предыдущей попытки.";
     $("deploy-form").elements.namedItem("password").focus();
