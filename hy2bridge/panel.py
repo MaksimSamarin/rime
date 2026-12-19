@@ -439,6 +439,11 @@ def install(app):
         scheduler.add_job(relay_routes.current.changes.recover,'interval',seconds=60,id='rime_relay_operation_retries',replace_existing=True,max_instances=1,coalesce=True)
     from .recovery_api import install as install_recovery
     install_recovery(app,transfer)
+    if provision_settings.get('dns_sync_enabled') is True and not provision_settings.get('lab_network'):
+        from .dns_sync import ManagedDNS, INTERVAL
+        sync = ManagedDNS(provision,proxies,xray,lifecycle.guard)
+        scheduler.add_job(sync.run,'interval',seconds=INTERVAL,id='rime_managed_dns_sync',
+                          replace_existing=True,max_instances=1,coalesce=True)
     original_begin=periods.begin
     def guarded_begin(*args,**kwargs):
         with lifecycle.guard:

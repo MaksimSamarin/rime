@@ -43,6 +43,36 @@ operation. It does not disconnect the control session or stop the healthy core
 as a transport-repair shortcut. Qualified restart jobs then reconcile current
 database users, preserving changes committed while the core was restarting.
 
+## Following a public DNS address
+
+Set `provision.dns_sync_enabled` to the JSON boolean `true` in the private
+fleet configuration and restart the panel to enable this feature. The default
+is off. Use a single public A record per managed exit. The panel reads DNS and
+never needs access to a DNS provider account.
+
+Once a minute, Rime checks active direct registrations. A change must be
+observed twice, then the domain is resolved again immediately before commit.
+Resolver caches can extend the delay. Multiple addresses, IPv6 answers,
+reserved or non-public destinations, protected addresses, entry servers and
+addresses already assigned to another node are excluded. Existing provisioning
+address restrictions still apply. Disabled nodes, active transfers and exits
+with a tunnel are excluded.
+
+For Xray the new endpoint must present the exact management certificate
+pinned to that registration. For Hysteria2 the SSH port and fingerprint come
+from the latest successful installation or transfer. SSH verification stops
+before login. Missing pins or identity mismatches require operator review.
+A replacement VPS with new keys still requires the transfer workflow.
+
+Rime checks the registration again in a write transaction and updates the
+physical IP and matching same-domain proxy records together. Other proxy
+domains are untouched. A proxy-only correction leaves the VPN process alone.
+Proxy check results for an old address are cleared. The controller reconnects
+Xray after an address change. Subscriptions, credentials and quotas are
+preserved. Look for `dns_sync_applied` and `dns_sync_blocked` in fleet events.
+These events describe address verification. The existing VPN payload checks
+continue to measure connectivity independently.
+
 ## Source allowlist and independent delivery
 
 Set `provision.control_source` to the panel's actual IPv4. New native installations
